@@ -10,15 +10,17 @@ const mapNotification = (row) => ({
   createdAt: new Date(row.created_at).toISOString(),
 });
 
-// Notifikasi milik user yang login, terbaru di atas, maksimal 50. 
+// Notifikasi milik user yang login, terbaru di atas (default 50, maksimal 100).
 const list = async (req, res) => {
   try {
+    const query = req.validatedQuery || req.query;
+    const limit = Number(query.limit) || 50;
     const [rows] = await db.execute(
       `SELECT id, type, title, message, is_read, created_at
        FROM notifications
        WHERE user_id = ?
        ORDER BY created_at DESC, id DESC
-       LIMIT 50`,
+       LIMIT ${limit}`,
       [req.user.id]
     );
 
@@ -44,9 +46,10 @@ const markAllRead = async (req, res) => {
 
 const markRead = async (req, res) => {
   try {
+    const { id } = req.validatedParams || req.params;
     const [result] = await db.execute(
       'UPDATE notifications SET is_read = 1, read_at = NOW() WHERE id = ? AND user_id = ?',
-      [req.params.id, req.user.id]
+      [id, req.user.id]
     );
 
     if (!result.affectedRows) {

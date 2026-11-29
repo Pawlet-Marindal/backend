@@ -37,7 +37,17 @@ const updateStore = async (req, res) => {
   }
 
   try {
-    const footer = value.footerStruk !== undefined ? value.footerStruk : value.catatanStruk;
+    const [existingRows] = await db.execute('SELECT footer_struk FROM settings WHERE id = 1 LIMIT 1');
+    const existingFooter = existingRows[0]?.footer_struk || '';
+
+    let footer = '';
+    if (value.catatanStruk !== undefined && value.footerStruk !== undefined) {
+      footer = value.footerStruk === existingFooter ? value.catatanStruk : value.footerStruk;
+    } else if (value.catatanStruk !== undefined) {
+      footer = value.catatanStruk;
+    } else if (value.footerStruk !== undefined) {
+      footer = value.footerStruk;
+    }
 
     await db.execute(
       `UPDATE settings

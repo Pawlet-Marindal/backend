@@ -1,4 +1,10 @@
 const Joi = require('joi');
+const {
+  idParamSchema,
+  pageQueryRule,
+  limitQueryRule,
+  searchQueryRule,
+} = require('./common');
 
 const productSchema = Joi.object({
   nama: Joi.string().trim().min(2).max(100).required().messages({
@@ -32,12 +38,43 @@ const productSchema = Joi.object({
   }),
 });
 
+const bulkDeleteSchema = Joi.object({
+  ids: Joi.array()
+    .items(
+      Joi.alternatives()
+        .try(
+          Joi.number().integer().positive(),
+          Joi.string().trim().pattern(/^[1-9]\d*$/)
+        )
+        .messages({
+          'alternatives.match': 'Setiap ID produk harus berupa bilangan bulat positif.',
+        })
+    )
+    .min(1)
+    .required()
+    .messages({
+      'array.base': 'Daftar ID produk harus berupa array.',
+      'array.min': 'Pilih minimal satu produk.',
+      'any.required': 'Pilih minimal satu produk.',
+    }),
+});
 
-// Validasi payload produk (POST & PUT).
-// returns { value } jika valid, { error } berupa map { field: pesan } jika gagal.
+const listProductsQuerySchema = Joi.object({
+  page: pageQueryRule,
+  limit: limitQueryRule(1000),
+  search: searchQueryRule,
+  category: Joi.string().trim().max(100).allow('').optional().messages({
+    'string.max': 'Kategori maksimal 100 karakter.',
+  }),
+  kategori: Joi.string().trim().max(100).allow('').optional().messages({
+    'string.max': 'Kategori maksimal 100 karakter.',
+  }),
+});
 
-const validateProduct = (payload) => {
-  const { error, value } = productSchema.validate(payload || {}, {
+const productIdParamSchema = idParamSchema('ID produk');
+
+const validateSchema = (schema, payload) => {
+  const { error, value } = schema.validate(payload || {}, {
     abortEarly: false,
     stripUnknown: true,
   });
@@ -46,11 +83,22 @@ const validateProduct = (payload) => {
 
   const errors = {};
   error.details.forEach((detail) => {
-    const field = detail.path[0] || 'body';
+    const field = detail.path.length ? detail.path.join('.') : 'body';
     if (!errors[field]) errors[field] = detail.message;
   });
 
   return { error: errors };
 };
 
-module.exports = { validateProduct };
+// Validasi payload produk (POST & PUT).
+const validateProduct = (payload) => validateSchema(productSchema, payload);
+const validateBulkDelete = (payload) => validateSchema(bulkDeleteSchema, payload);
+
+module.exports = {
+  productSchema,
+  bulkDeleteSchema,
+  listProductsQuerySchema,
+  productIdParamSchema,
+  validateProduct,
+  validateBulkDelete,
+};

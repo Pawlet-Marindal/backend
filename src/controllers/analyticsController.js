@@ -13,7 +13,8 @@ const rupiah = (value) => `Rp ${Math.round(Number(value) || 0).toLocaleString('i
 
 const insights = async (req, res) => {
   try {
-    const range = resolveMonth(req.query.month);
+    const query = req.validatedQuery || req.query;
+    const range = resolveMonth(query.month);
 
     const [topRows] = await db.execute(
       `SELECT ti.product_name_snapshot AS name,

@@ -1,6 +1,6 @@
 const db = require('../config/database');
 const { success, fail } = require('../utils/response');
-const { validateProduct } = require('../validators/productValidator');
+const { validateProduct, validateBulkDelete } = require('../validators/productValidator');
 
 const DEFAULT_CATEGORIES = [
   'Makanan Kucing',
@@ -33,12 +33,13 @@ const percentChange = (current, previous) => {
 // Daftar produk: search, filter kategori, pagination (limit bisa "all"). 
 const list = async (req, res) => {
   try {
-    const search = String(req.query.search || '').trim();
-    const kategori = String(req.query.category || req.query.kategori || '').trim();
-    const rawLimit = String(req.query.limit ?? '');
+    const query = req.validatedQuery || req.query;
+    const search = String(query.search || '').trim();
+    const kategori = String(query.category || query.kategori || '').trim();
+    const rawLimit = String(query.limit ?? '');
     const all = rawLimit.toLowerCase() === 'all';
     const requestedLimit = all ? 0 : Math.max(1, parseInt(rawLimit, 10) || 10);
-    const requestedPage = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const requestedPage = Math.max(1, parseInt(query.page, 10) || 1);
 
     const where = ['is_active = 1'];
     const params = [];
@@ -200,9 +201,10 @@ const update = async (req, res) => {
   }
 
   try {
+    const { id } = req.validatedParams || req.params;
     const [existing] = await db.execute(
       'SELECT id FROM products WHERE id = ? AND is_active = 1',
-      [req.params.id]
+      [id]
     );
     if (!existing.length) {
       return fail(res, 404, 'Produk tidak ditemukan.');
@@ -219,14 +221,14 @@ const update = async (req, res) => {
         value.hargaJual,
         value.stok,
         value.imageUrl || '',
-        req.params.id,
+        id,
       ]
     );
 
     const [rows] = await db.execute(
       `SELECT id, sku, name, category, cost_price, selling_price, stock, image_url, created_at
        FROM products WHERE id = ?`,
-      [req.params.id]
+      [id]
     );
 
     return success(res, mapProduct(rows[0]), 200);
@@ -239,7 +241,8 @@ const update = async (req, res) => {
 // Hapus satu produk. Snapshot di riwayat transaksi tetap aman. 
 const remove = async (req, res) => {
   try {
-    const [result] = await db.execute('DELETE FROM products WHERE id = ?', [req.params.id]);
+    const { id } = req.validatedParams || req.params;
+    const [result] = await db.execute('DELETE FROM products WHERE id = ?', [id]);
     if (!result.affectedRows) {
       return fail(res, 404, 'Produk tidak ditemukan.');
     }
@@ -252,12 +255,16 @@ const remove = async (req, res) => {
 
 // Hapus banyak produk sekaligus (dipakai fitur bulk delete frontend). 
 const bulkRemove = async (req, res) => {
-  const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
-  const cleanIds = ids.map(String).filter((id) => /^\d+$/.test(id));
-
-  if (!cleanIds.length) {
-    return fail(res, 422, 'Pilih minimal satu produk.', { ids: 'Pilih minimal satu produk.' });
+  let payload = req.validatedBody;
+  if (!payload) {
+    const { error, value } = validateBulkDelete(req.body);
+    if (error) {
+      return fail(res, 422, 'Validasi data gagal. Periksa kembali isian formulir Anda.', error);
+    }
+    payload = value;
   }
+
+  const cleanIds = [...new Set(payload.ids.map((item) => String(item).trim()))];
 
   try {
     const placeholders = cleanIds.map(() => '?').join(',');

@@ -25,7 +25,8 @@ const aggregate = async (range) => {
 // KPI ringkasan bulan ini + perubahan dibanding bulan sebelumnya. 
 const summary = async (req, res) => {
   try {
-    const currentMonth = resolveMonth(req.query.month);
+    const query = req.validatedQuery || req.query;
+    const currentMonth = resolveMonth(query.month);
     const previousMonth = currentMonth.shift(-1);
 
     const current = await aggregate(currentMonth);
@@ -52,7 +53,8 @@ const summary = async (req, res) => {
 // Tren harian. Tanggal tanpa transaksi = null (bukan 0). 
 const trend = async (req, res) => {
   try {
-    const currentMonth = resolveMonth(req.query.month);
+    const query = req.validatedQuery || req.query;
+    const currentMonth = resolveMonth(query.month);
     const [rows] = await db.execute(
       `SELECT DAY(created_at) AS tanggal,
               SUM(total_sales) AS penjualan,
@@ -90,7 +92,8 @@ const trend = async (req, res) => {
 // Rekap bulanan: ringkasan, per hari, dan produk terlaris. 
 const report = async (req, res) => {
   try {
-    const currentMonth = resolveMonth(req.query.month);
+    const query = req.validatedQuery || req.query;
+    const currentMonth = resolveMonth(query.month);
     const summaryData = await aggregate(currentMonth);
 
     const [dailyRows] = await db.execute(

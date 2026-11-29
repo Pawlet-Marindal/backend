@@ -10,7 +10,7 @@ const analyticsRoutes = require("./routes/analytics");
 const aiRoutes = require("./routes/ai");
 const settingsRoutes = require("./routes/settings");
 const notificationRoutes = require("./routes/notification");
-const userAliasRoutes = require("./routes/userAlias");
+const userRoutes = require("./routes/user");
 const { notFound, errorHandler } = require("./middleware/errorHandler");
 
 const app = express();
@@ -22,8 +22,8 @@ app.use( cors({
   })
 );
 
-// Middleware JSON
-app.use(express.json({ limit: "1mb" }));
+// Middleware JSON (5mb untuk mendukung upload avatar base64 hingga 2 MB)
+app.use(express.json({ limit: "5mb" }));
 
 // Middleware URL encoded
 app.use(express.urlencoded({ extended: true }));
@@ -49,7 +49,7 @@ app.use("/api/v1/analytics", analyticsRoutes);
 app.use("/api/v1/ai", aiRoutes);
 app.use("/api/v1/settings", settingsRoutes);
 app.use("/api/v1/notifications", notificationRoutes);
-app.use("/api/v1/users", userAliasRoutes);
+app.use("/api/v1/users", userRoutes);
 
 // Route tidak ditemukan + error handler global (harus paling akhir)
 app.use(notFound);
