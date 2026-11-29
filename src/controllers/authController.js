@@ -2,10 +2,8 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const db = require('../config/database');
 const { success, fail } = require('../utils/response');
-const { validateLogin } = require('../validators/authValidator');
+const { validateLogin, validateForgotPassword } = require('../validators/authValidator');
 
-
-// Gunakan snake_case agar sesuai dengan frontend:
 
 const mapUser = (row) => ({
   id: String(row.id),
@@ -14,6 +12,7 @@ const mapUser = (row) => ({
   role: row.role,
   avatar: row.avatar_url || null,
   status: row.is_active ? 'Aktif' : 'Nonaktif',
+  ...(row.created_at ? { createdAt: new Date(row.created_at).toISOString() } : {}),
 });
 
 const login = async (req, res) => {
@@ -24,7 +23,7 @@ const login = async (req, res) => {
 
   try {
     const [rows] = await db.execute(
-      'SELECT id, name, email, password_hash, role, is_active FROM users WHERE email = ? LIMIT 1',
+      'SELECT id, name, email, password_hash, role, avatar_url, is_active, created_at FROM users WHERE email = ? LIMIT 1',
       [value.email.toLowerCase()]
     );
 
@@ -53,7 +52,7 @@ const login = async (req, res) => {
 const me = async (req, res) => {
   try {
     const [rows] = await db.execute(
-      'SELECT id, name, email, role, is_active FROM users WHERE id = ? LIMIT 1',
+      'SELECT id, name, email, role, avatar_url, is_active, created_at FROM users WHERE id = ? LIMIT 1',
       [req.user.id]
     );
 
@@ -80,4 +79,21 @@ const logout = async (req, res) => {
   return success(res, { message: 'Berhasil keluar.' }, 200);
 };
 
-module.exports = { login, me, logout };
+// Permintaan reset password — tidak membocorkan apakah email terdaftar di database.
+const forgotPassword = async (req, res) => {
+  const { error } = validateForgotPassword(req.body);
+  if (error) {
+    return fail(res, 422, 'Validasi data gagal. Periksa kembali isian formulir Anda.', error);
+  }
+
+  return success(
+    res,
+    {
+      message:
+        'Jika email terdaftar, instruksi reset password akan diproses. Hubungi Pemilik Usaha bila memerlukan reset segera.',
+    },
+    200
+  );
+};
+
+module.exports = { login, me, logout, forgotPassword };

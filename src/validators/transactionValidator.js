@@ -1,12 +1,28 @@
 const Joi = require('joi');
+const {
+  positiveIdRule,
+  optionalPositiveIdRule,
+  transactionIdRule,
+  monthQueryRule,
+  pageQueryRule,
+  limitQueryRule,
+  searchQueryRule,
+} = require('./common');
 
 const transactionSchema = Joi.object({
   items: Joi.array()
     .items(
       Joi.object({
-        productId: Joi.alternatives().try(Joi.string(), Joi.number()).required().messages({
-          'any.required': 'ProductId wajib diisi.',
-        }),
+        productId: Joi.alternatives()
+          .try(
+            Joi.number().integer().positive(),
+            Joi.string().trim().pattern(/^[1-9]\d*$/)
+          )
+          .required()
+          .messages({
+            'alternatives.match': 'ProductId harus berupa bilangan bulat positif.',
+            'any.required': 'ProductId wajib diisi.',
+          }),
         qty: Joi.number().integer().positive().required().messages({
           'number.base': 'Jumlah harus berupa angka.',
           'number.integer': 'Jumlah harus bilangan bulat.',
@@ -21,6 +37,23 @@ const transactionSchema = Joi.object({
       'array.min': 'Pilih minimal satu produk untuk disimpan.',
       'any.required': 'Pilih minimal satu produk untuk disimpan.',
     }),
+});
+
+const listTransactionsQuerySchema = Joi.object({
+  page: pageQueryRule,
+  limit: limitQueryRule(1000),
+  month: monthQueryRule,
+  employeeId: optionalPositiveIdRule('ID karyawan'),
+  search: searchQueryRule,
+});
+
+const transactionIdParamSchema = Joi.object({
+  id: transactionIdRule,
+});
+
+const transactionItemParamsSchema = Joi.object({
+  id: transactionIdRule,
+  itemId: positiveIdRule('ID item'),
 });
 
 const reasonSchema = Joi.string().trim().max(200).allow('', null).messages({
@@ -83,4 +116,14 @@ const validateReturnItem = (payload) => {
   return { error: formatJoiError(error, 'quantity') };
 };
 
-module.exports = { validateTransaction, validateVoidTransaction, validateReturnItem };
+module.exports = {
+  transactionSchema,
+  voidTransactionSchema,
+  returnItemSchema,
+  listTransactionsQuerySchema,
+  transactionIdParamSchema,
+  transactionItemParamsSchema,
+  validateTransaction,
+  validateVoidTransaction,
+  validateReturnItem,
+};

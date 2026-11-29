@@ -96,16 +96,18 @@ const requestAiService = async (message) => {
   }
 };
 
-// Histori 50 pesan terakhir milik user yang login. 
+// Histori pesan terakhir milik user yang login (default 50, maksimal 100).
 const history = async (req, res) => {
   try {
+    const query = req.validatedQuery || req.query;
+    const limit = Number(query.limit) || 50;
     const [rows] = await db.execute(
       `SELECT m.id, m.role, m.content, m.created_at
        FROM ai_messages m
        JOIN ai_conversations c ON c.id = m.conversation_id
        WHERE c.user_id = ? AND m.role IN ('user', 'assistant')
        ORDER BY m.created_at DESC, m.id DESC
-       LIMIT 50`,
+       LIMIT ${limit}`,
       [req.user.id]
     );
 

@@ -42,6 +42,7 @@ const expectStatus = (res, status) => {
 let tokenP;
 let tokenK;
 let tempProductId;
+let tempUserId;
 let tempTransactionCode;
 let tempVoidTransactionCode;
 let chatBaselineId = 0;
@@ -88,6 +89,107 @@ let chatBaselineId = 0;
       expectStatus(await request('POST', '/auth/login', {
         body: { email: 'pemilik@marindal.id', password: 'salah' },
       }), 401);
+    });
+
+    await step('POST /auth/forgot-password (valid 200 & invalid 422)', async () => {
+      const okRes = await request('POST', '/auth/forgot-password', {
+        body: { email: 'pemilik@marindal.id' },
+      });
+      expectStatus(okRes, 200);
+      assert.ok(okRes.data.data.message);
+
+      const badRes = await request('POST', '/auth/forgot-password', {
+        body: { email: 'bukan-email' },
+      });
+      expectStatus(badRes, 422);
+      assert.ok(badRes.data.errors?.email);
+    });
+
+    // --- USERS ---
+    await step('GET /users (Pemilik 200, Karyawan 403)', async () => {
+      const res = await request('GET', '/users?search=marindal', { token: tokenP });
+      expectStatus(res, 200);
+      assert.ok(Array.isArray(res.data.data) && res.data.data.length >= 2);
+      expectStatus(await request('GET', '/users', { token: tokenK }), 403);
+    });
+
+    await step('POST → PUT → DELETE /users + proteksi duplikat & self-delete', async () => {
+      const created = await request('POST', '/users', {
+        token: tokenP,
+        body: {
+          nama: 'Kasir Smoke Test',
+          email: 'smoke.user@marindal.id',
+          role: 'Karyawan',
+          status: 'Aktif',
+          password: 'password123',
+        },
+      });
+      expectStatus(created, 201);
+      tempUserId = created.data.data.id;
+      assert.equal(created.data.data.status, 'Aktif');
+      assert.ok(created.data.data.createdAt);
+
+      // Duplikat email → 422
+      const dup = await request('POST', '/users', {
+        token: tokenP,
+        body: {
+          nama: 'Kasir Duplikat',
+          email: 'smoke.user@marindal.id',
+          role: 'Karyawan',
+          password: 'password123',
+        },
+      });
+      expectStatus(dup, 422);
+      assert.ok(dup.data.errors?.email);
+
+      // Update user tanpa ganti password
+      const updated = await request('PUT', `/users/${tempUserId}`, {
+        token: tokenP,
+        body: {
+          nama: 'Kasir Smoke Ubah',
+          email: 'smoke.user@marindal.id',
+          role: 'Karyawan',
+          status: 'Nonaktif',
+          password: '',
+        },
+      });
+      expectStatus(updated, 200);
+      assert.equal(updated.data.data.nama, 'Kasir Smoke Ubah');
+      assert.equal(updated.data.data.status, 'Nonaktif');
+
+      // Hapus diri sendiri → 409
+      const meRes = await request('GET', '/auth/me', { token: tokenP });
+      expectStatus(await request('DELETE', `/users/${meRes.data.data.id}`, { token: tokenP }), 409);
+
+      // Karyawan dilarang CRUD user → 403
+      expectStatus(await request('DELETE', `/users/${tempUserId}`, { token: tokenK }), 403);
+
+      // Hapus user uji
+      const del = await request('DELETE', `/users/${tempUserId}`, { token: tokenP });
+      expectStatus(del, 200);
+      assert.equal(del.data.data.deleted, 1);
+      tempUserId = null;
+    });
+
+    await step('PUT /users/me (update profil & avatar lalu pulihkan)', async () => {
+      const before = (await request('GET', '/auth/me', { token: tokenP })).data.data;
+      const upd = await request('PUT', '/users/me', {
+        token: tokenP,
+        body: {
+          nama: before.nama,
+          email: before.email,
+          avatar: 'data:image/png;base64,iVBORw0KGgo=',
+        },
+      });
+      expectStatus(upd, 200);
+      assert.equal(upd.data.data.avatar, 'data:image/png;base64,iVBORw0KGgo=');
+
+      const restore = await request('PUT', '/users/me', {
+        token: tokenP,
+        body: { nama: before.nama, email: before.email, avatar: before.avatar || '' },
+      });
+      expectStatus(restore, 200);
+      assert.equal(restore.data.data.avatar, before.avatar);
     });
 
     // --- PRODUK ---
@@ -330,7 +432,7 @@ let chatBaselineId = 0;
     });
 
     // --- SETTINGS & NOTIFIKASI ---
-    await step('GET/PUT /settings/store', async () => {
+    await step('GET/PUT /settings/store (termasuk sinkronisasi catatanStruk)', async () => {
       const get = await request('GET', '/settings/store', { token: tokenP });
       expectStatus(get, 200);
       const store = get.data.data;
@@ -339,10 +441,25 @@ let chatBaselineId = 0;
         body: {
           nama: store.nama, alamat: store.alamat, telepon: store.telepon,
           whatsapp: store.whatsapp, footerStruk: store.footerStruk,
+          catatanStruk: 'Catatan Struk Uji',
           jamOperasional: store.jamOperasional,
         },
       });
       expectStatus(put, 200);
+      assert.equal(put.data.data.catatanStruk, 'Catatan Struk Uji');
+      assert.equal(put.data.data.footerStruk, 'Catatan Struk Uji');
+
+      // Kembalikan ke nilai awal
+      const restore = await request('PUT', '/settings/store', {
+        token: tokenP,
+        body: {
+          nama: store.nama, alamat: store.alamat, telepon: store.telepon,
+          whatsapp: store.whatsapp, footerStruk: store.footerStruk,
+          catatanStruk: store.catatanStruk,
+          jamOperasional: store.jamOperasional,
+        },
+      });
+      expectStatus(restore, 200);
     });
 
     await step('GET /notifications & tandai dibaca', async () => {
@@ -366,6 +483,73 @@ let chatBaselineId = 0;
     await step('Tanpa token → 401 JSON', async () => {
       expectStatus(await request('GET', '/products'), 401);
     });
+
+    // --- VALIDASI JOI (BODY, QUERY, & PATH PARAMS) ---
+    await step('Validasi Joi POST /products/bulk-delete → 422', async () => {
+      const emptyArr = await request('POST', '/products/bulk-delete', {
+        token: tokenP,
+        body: { ids: [] },
+      });
+      expectStatus(emptyArr, 422);
+      assert.ok(emptyArr.data.errors?.ids);
+
+      const nonArr = await request('POST', '/products/bulk-delete', {
+        token: tokenP,
+        body: { ids: '123' },
+      });
+      expectStatus(nonArr, 422);
+
+      const badIds = await request('POST', '/products/bulk-delete', {
+        token: tokenP,
+        body: { ids: ['abc', -1] },
+      });
+      expectStatus(badIds, 422);
+    });
+
+    await step('Validasi Joi query params (products, transactions, dashboard, analytics, users, notifications, ai)', async () => {
+      // limit=all tetap didukung pada products & transactions
+      expectStatus(await request('GET', '/products?limit=all', { token: tokenP }), 200);
+      expectStatus(await request('GET', '/transactions?limit=all', { token: tokenP }), 200);
+
+      // Query invalid → 422
+      expectStatus(await request('GET', '/products?page=-1', { token: tokenP }), 422);
+      expectStatus(await request('GET', '/products?limit=xyz', { token: tokenP }), 422);
+      expectStatus(await request('GET', '/transactions?month=abc', { token: tokenP }), 422);
+      expectStatus(await request('GET', '/transactions?employeeId=abc', { token: tokenP }), 422);
+      expectStatus(await request('GET', '/dashboard/summary?month=2026-13', { token: tokenP }), 422);
+      expectStatus(await request('GET', '/dashboard/trend?month=invalid', { token: tokenP }), 422);
+      expectStatus(await request('GET', '/dashboard/report?month=2026-00', { token: tokenP }), 422);
+      expectStatus(await request('GET', '/analytics/insights?month=abc', { token: tokenP }), 422);
+      expectStatus(await request('GET', '/users?role=SuperAdmin', { token: tokenP }), 422);
+      expectStatus(await request('GET', '/notifications?limit=0', { token: tokenP }), 422);
+      expectStatus(await request('GET', '/ai/chat/history?limit=xyz', { token: tokenP }), 422);
+    });
+
+    await step('Validasi Joi path params (:id, :itemId) → 422 malformed, 404 valid non-existent', async () => {
+      // Products :id
+      expectStatus(await request('DELETE', '/products/abc', { token: tokenP }), 422);
+      expectStatus(await request('DELETE', '/products/999999', { token: tokenP }), 404);
+
+      // Transactions :id & :itemId
+      expectStatus(await request('GET', '/transactions/bad!id', { token: tokenP }), 422);
+      expectStatus(await request('GET', '/transactions/TRX-TIDAK-ADA', { token: tokenP }), 404);
+      expectStatus(
+        await request('DELETE', `/transactions/${tempVoidTransactionCode}/items/abc`, { token: tokenP }),
+        422
+      );
+      expectStatus(
+        await request('DELETE', `/transactions/${tempVoidTransactionCode}/items/999999`, { token: tokenP }),
+        404
+      );
+
+      // Users :id
+      expectStatus(await request('DELETE', '/users/abc', { token: tokenP }), 422);
+      expectStatus(await request('DELETE', '/users/999999', { token: tokenP }), 404);
+
+      // Notifications :id
+      expectStatus(await request('POST', '/notifications/abc/read', { token: tokenP }), 422);
+      expectStatus(await request('POST', '/notifications/999999/read', { token: tokenP }), 404);
+    });
   } finally {
     // --- CLEANUP ---
     for (const code of [tempTransactionCode, tempVoidTransactionCode]) {
@@ -384,6 +568,9 @@ let chatBaselineId = 0;
     // Tidak dilakukan agresif; test di atas sudah cleanup eksplisit.
     if (tempProductId) {
       await db.execute('DELETE FROM products WHERE id = ?', [tempProductId]);
+    }
+    if (tempUserId) {
+      await db.execute('DELETE FROM users WHERE id = ?', [tempUserId]);
     }
     if (chatBaselineId) {
       await db.execute(

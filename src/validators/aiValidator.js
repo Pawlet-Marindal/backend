@@ -1,4 +1,5 @@
 const Joi = require('joi');
+const { numericLimitQueryRule } = require('./common');
 
 const messageSchema = Joi.object({
   message: Joi.string().trim().min(1).max(500).required().messages({
@@ -6,6 +7,10 @@ const messageSchema = Joi.object({
     'string.max': 'Pesan maksimal 500 karakter.',
     'any.required': 'Pesan tidak boleh kosong.',
   }),
+});
+
+const chatHistoryQuerySchema = Joi.object({
+  limit: numericLimitQueryRule(100),
 });
 
 const validateMessage = (payload) => {
@@ -25,4 +30,8 @@ const validateMessage = (payload) => {
   return { error: errors };
 };
 
-module.exports = { validateMessage };
+module.exports = {
+  messageSchema,
+  chatHistoryQuerySchema,
+  validateMessage,
+};

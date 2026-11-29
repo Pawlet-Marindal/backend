@@ -7,7 +7,7 @@ const {
 } = require('../validators/transactionValidator');
 
 const mapItem = (row) => ({
-  productId: String(row.product_id),
+  productId: row.product_id != null ? String(row.product_id) : `deleted-${row.id}`,
   name: row.product_name_snapshot,
   hargaModal: Number(row.cost_price_snapshot),
   hargaJual: Number(row.selling_price_snapshot),
@@ -31,7 +31,7 @@ const loadItems = async (transactionIds) => {
 
   const placeholders = transactionIds.map(() => '?').join(',');
   const [rows] = await db.execute(
-    `SELECT transaction_id, product_id, product_name_snapshot, cost_price_snapshot,
+    `SELECT id, transaction_id, product_id, product_name_snapshot, cost_price_snapshot,
             selling_price_snapshot, quantity
      FROM transaction_items
      WHERE transaction_id IN (${placeholders})
@@ -216,13 +216,14 @@ const create = async (req, res) => {
 // Riwayat transaksi: filter month, employeeId, search + pagination. 
 const list = async (req, res) => {
   try {
-    const month = String(req.query.month || '').trim();
-    const employeeId = String(req.query.employeeId || '').trim();
-    const search = String(req.query.search || '').trim().replace('#', '');
-    const rawLimit = String(req.query.limit ?? '');
+    const query = req.validatedQuery || req.query;
+    const month = String(query.month || '').trim();
+    const employeeId = String(query.employeeId || '').trim();
+    const search = String(query.search || '').trim().replace('#', '');
+    const rawLimit = String(query.limit ?? '');
     const all = rawLimit.toLowerCase() === 'all';
     const requestedLimit = all ? 0 : Math.max(1, parseInt(rawLimit, 10) || 10);
-    const requestedPage = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const requestedPage = Math.max(1, parseInt(query.page, 10) || 1);
 
     const where = ["t.status = 'active'"];
     const params = [];
@@ -288,6 +289,7 @@ const list = async (req, res) => {
 // Detail satu transaksi (dipakai service frontend untuk fitur detail struk). 
 const getById = async (req, res) => {
   try {
+    const { id } = req.validatedParams || req.params;
     const [rows] = await db.execute(
       `SELECT t.id, t.transaction_code, t.employee_id, u.name AS employee_name,
               t.total_cost, t.total_sales, t.total_profit, t.created_at
@@ -295,7 +297,7 @@ const getById = async (req, res) => {
        JOIN users u ON u.id = t.employee_id
        WHERE (t.id = ? OR t.transaction_code = ?) AND t.status = 'active'
        LIMIT 1`,
-      [req.params.id, req.params.id]
+      [id, id]
     );
 
     if (!rows.length) {
@@ -320,7 +322,8 @@ const remove = async (req, res) => {
   try {
     await connection.beginTransaction();
 
-    const tx = await getActiveTransactionForUpdate(connection, req.params.id);
+    const { id } = req.validatedParams || req.params;
+    const tx = await getActiveTransactionForUpdate(connection, id);
     if (!tx) {
       await connection.rollback();
       return fail(res, 404, 'Transaksi tidak ditemukan.');
@@ -386,7 +389,8 @@ const returnItem = async (req, res) => {
   try {
     await connection.beginTransaction();
 
-    const tx = await getActiveTransactionForUpdate(connection, req.params.id);
+    const { id, itemId } = req.validatedParams || req.params;
+    const tx = await getActiveTransactionForUpdate(connection, id);
     if (!tx) {
       await connection.rollback();
       return fail(res, 404, 'Transaksi tidak ditemukan.');
@@ -399,7 +403,7 @@ const returnItem = async (req, res) => {
        WHERE transaction_id = ? AND product_id = ?
        LIMIT 1
        FOR UPDATE`,
-      [tx.id, req.params.itemId]
+      [tx.id, itemId]
     );
 
     const item = itemRows[0];

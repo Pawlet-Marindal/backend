@@ -17,11 +17,20 @@ const loginSchema = Joi.object({
 });
 
 
-// Validasi body login.
-// returns { value } jika valid, { error } berupa map { field: pesan } jika gagal.
+const forgotPasswordSchema = Joi.object({
+  email: Joi.string()
+    .trim()
+    .email()
+    .required()
+    .messages({
+      'string.empty': 'Email wajib diisi.',
+      'string.email': 'Format email tidak valid.',
+      'any.required': 'Email wajib diisi.',
+    }),
+});
 
-const validateLogin = (payload) => {
-  const { error, value } = loginSchema.validate(payload || {}, {
+const validateSchema = (schema, payload) => {
+  const { error, value } = schema.validate(payload || {}, {
     abortEarly: false,
     stripUnknown: true,
   });
@@ -37,4 +46,9 @@ const validateLogin = (payload) => {
   return { error: errors };
 };
 
-module.exports = { validateLogin };
+// Validasi body login & lupa password.
+// returns { value } jika valid, { error } berupa map { field: pesan } jika gagal.
+const validateLogin = (payload) => validateSchema(loginSchema, payload);
+const validateForgotPassword = (payload) => validateSchema(forgotPasswordSchema, payload);
+
+module.exports = { validateLogin, validateForgotPassword };
