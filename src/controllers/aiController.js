@@ -74,14 +74,14 @@ const localReply = async (message) => {
 // Jika AI_SERVICE_URL diisi, kirim ke layanan AI sungguhan (timeout 10 detik).
 // Gagal | timeout → null, dan controller akan membalas 503 sesuai kontrak.
  
-const requestAiService = async (message) => {
+const requestAiService = async (message, role) => {
   if (!process.env.AI_SERVICE_URL) return null;
 
   try {
     const response = await fetch(process.env.AI_SERVICE_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ message, role }),
       signal: AbortSignal.timeout(10000),
     });
 
@@ -125,7 +125,7 @@ const send = async (req, res) => {
     return fail(res, 422, 'Validasi data gagal. Periksa kembali isian formulir Anda.', error);
   }
 
-  const externalReply = await requestAiService(value.message);
+  const externalReply = await requestAiService(value.message, req.user.role);
 
   if (process.env.AI_SERVICE_URL && !externalReply) {
     return fail(res, 503, 'Layanan AI sedang sibuk. Silakan coba kirim ulang pertanyaan Anda.');
