@@ -6,6 +6,17 @@ const {
   validateReturnItem,
 } = require('../validators/transactionValidator');
 
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+const toSqlUtc = (date) => date.toISOString().slice(0, 19).replace('T', ' ');
+
+// Konversi filter bulan WIB ("YYYY-MM") ke rentang UTC untuk kolom created_at.
+const wibMonthRangeUtc = (month) => {
+  const [year, monthNumber] = month.split('-').map(Number);
+  const startUtc = new Date(Date.UTC(year, monthNumber - 1, 1) - WIB_OFFSET_MS);
+  const endUtc = new Date(Date.UTC(year, monthNumber, 1) - WIB_OFFSET_MS);
+  return { start: toSqlUtc(startUtc), end: toSqlUtc(endUtc) };
+};
+
 const mapItem = (row) => ({
   productId: row.product_id != null ? String(row.product_id) : `deleted-${row.id}`,
   name: row.product_name_snapshot,
@@ -187,6 +198,10 @@ const create = async (req, res) => {
       'SELECT name FROM users WHERE id = ?',
       [req.user.id]
     );
+    const [txRows] = await connection.execute(
+      'SELECT created_at FROM transactions WHERE id = ?',
+      [transactionId]
+    );
 
     await connection.commit();
 
@@ -199,7 +214,7 @@ const create = async (req, res) => {
         totalModal,
         totalPenjualan,
         keuntungan,
-        createdAt: new Date().toISOString(),
+        createdAt: new Date(txRows[0]?.created_at || Date.now()).toISOString(),
         items,
       },
       201
@@ -229,8 +244,9 @@ const list = async (req, res) => {
     const params = [];
 
     if (/^\d{4}-\d{2}$/.test(month)) {
-      where.push("DATE_FORMAT(t.created_at, '%Y-%m') = ?");
-      params.push(month);
+      const range = wibMonthRangeUtc(month);
+      where.push('t.created_at >= ? AND t.created_at < ?');
+      params.push(range.start, range.end);
     }
     if (employeeId) {
       where.push('t.employee_id = ?');
