@@ -16,9 +16,23 @@ const { notFound, errorHandler } = require("./middleware/errorHandler");
 const app = express();
 
 // Middleware CORS
-app.use( cors({
-    origin: process.env.CLIENT_URL || "http://localhost:5173",
+const DEFAULT_ORIGINS = [
+  "http://localhost:5173",
+  "https://pawlet-preview.netlify.app",
+  "https://pawlet-marindal.vercel.app",
+  "https://ai-service-wine.vercel.app"];
+const envOrigins = process.env.CLIENT_URL
+  ? String(process.env.CLIENT_URL).split(",").map((s) => s.trim()).filter(Boolean)
+  : [];
+const ALLOWED_ORIGINS = [...new Set([...envOrigins, ...DEFAULT_ORIGINS])];
+
+app.use(
+  cors({
+    origin: ALLOWED_ORIGINS,
     credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "Accept", "X-Requested-With"],
+    optionsSuccessStatus: 204,
   })
 );
 
