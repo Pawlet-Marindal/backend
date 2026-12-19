@@ -18,6 +18,7 @@ const app = express();
 // Middleware CORS
 const DEFAULT_ORIGINS = [
   "http://localhost:5173",
+  "http://localhost:5000",
   "https://pawlet-preview.netlify.app",
   "https://pawlet-marindal.vercel.app",
   "https://ai-service-wine.vercel.app"];
