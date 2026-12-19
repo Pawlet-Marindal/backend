@@ -117,4 +117,81 @@ const insights = async (req, res) => {
   }
 };
 
-module.exports = { insights };
+/**
+ * Prediksi penjualan 7 hari ke depan via Data Science API (Vercel).
+ * Backend ambil data transaksi dari MySQL, kirim ke DS API, balas ke FE.
+ * FE tidak pernah menyentuh DS API langsung.
+ */
+const prediksi = async (req, res) => {
+  try {
+    const query = req.validatedQuery || req.query;
+    const range = resolveMonth(query.month);
+
+    const [rows] = await db.execute(
+      `SELECT
+         ti.transactionId,
+         t.created_at AS tanggal,
+         ti.product_name_snapshot AS nama,
+         p.kategori,
+         ti.quantity AS qty,
+         ti.subtotal_cost AS modal,
+         ti.subtotal_sales AS penjualan,
+         (ti.subtotal_sales - ti.subtotal_cost) AS keuntungan
+       FROM transaction_items ti
+       JOIN transactions t ON t.id = ti.transaction_id
+       LEFT JOIN products p ON p.id = ti.product_id
+       WHERE t.status = 'active'
+         AND t.created_at >= ?
+         AND t.created_at < DATE_ADD(?, INTERVAL 1 MONTH)`,
+      [range.start, range.start]
+    );
+
+    const data = rows.map((r) => ({
+      transactionId: r.transactionId,
+      tanggal: r.tanggal,
+      nama: r.nama,
+      kategori: r.kategori,
+      qty: r.qty,
+      modal: r.modal,
+      penjualan: r.penjualan,
+      keuntungan: r.keuntungan,
+    }));
+
+    const dsUrl = process.env.DS_SERVICE_URL;
+    const dsKey = process.env.DS_API_KEY;
+    if (!dsUrl) {
+      return fail(res, 503, 'DS_SERVICE_URL belum dikonfigurasi di backend.');
+    }
+    if (!dsKey) {
+      return fail(res, 503, 'DS_API_KEY belum dikonfigurasi di backend.');
+    }
+
+    const resp = await fetch(`${dsUrl}/api/predict?month=${range.month}&model=pola_hari`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-DS-Key': dsKey,
+      },
+      body: JSON.stringify({ data }),
+    });
+
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      return fail(res, resp.status, `Gagal memanggil layanan prediksi: ${errText}`);
+    }
+
+    const hasil = await resp.json();
+
+    return success(res, {
+      generatedAt: new Date().toISOString(),
+      source: 'data-science-api',
+      month: range.month,
+      ...hasil.data,
+    });
+  } catch (error) {
+    console.error('[analyticsController.prediksi]', error);
+    return fail(res, 500, 'Terjadi kesalahan pada server. Silakan coba lagi.');
+  }
+};
+
+module.exports = { insights, prediksi };
