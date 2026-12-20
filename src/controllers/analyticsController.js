@@ -129,10 +129,10 @@ const prediksi = async (req, res) => {
 
     const [rows] = await db.execute(
       `SELECT
-         ti.transactionId,
+         ti.transaction_id,
          t.created_at AS tanggal,
          ti.product_name_snapshot AS nama,
-         p.kategori,
+         p.category AS kategori,
          ti.quantity AS qty,
          ti.subtotal_cost AS modal,
          ti.subtotal_sales AS penjualan,
