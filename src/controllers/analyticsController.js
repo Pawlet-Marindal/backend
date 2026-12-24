@@ -189,7 +189,7 @@ const insights = async (req, res) => {
     // Ambil data transaksi bulan ini untuk dikirim ke DS API
     const { rows } = await db.query(
       `SELECT
-         ti.transaction_id AS transactionId,
+         ti.transaction_id AS "transactionId",
          t.created_at AS tanggal,
          ti.product_name_snapshot AS nama,
          p.category AS kategori,
@@ -203,7 +203,7 @@ const insights = async (req, res) => {
        WHERE t.status = 'active'
          AND t.created_at >= $1
          AND t.created_at < ($1::timestamp + INTERVAL '1 month')`,
-      [range.start, range.start]
+      [range.start]
     );
 
     const data = rows.map((r) => ({
@@ -284,7 +284,7 @@ const prediksi = async (req, res) => {
 
     const { rows } = await db.query(
       `SELECT
-         ti.transaction_id,
+         ti.transaction_id AS "transactionId",
          t.created_at AS tanggal,
          ti.product_name_snapshot AS nama,
          p.category AS kategori,
@@ -298,7 +298,7 @@ const prediksi = async (req, res) => {
        WHERE t.status = 'active'
          AND t.created_at >= $1
          AND t.created_at < ($1::timestamp + INTERVAL '1 month')`,
-      [range.start, range.start]
+      [range.start]
     );
 
     const data = rows.map((r) => ({
