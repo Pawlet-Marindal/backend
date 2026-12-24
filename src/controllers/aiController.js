@@ -14,17 +14,17 @@ const mapMessage = (row) => ({
 
 // Satu percakapan per user. Dibuat otomatis jika belum ada. 
 const getConversationId = async (connection, userId) => {
-  const [rows] = await connection.execute(
-    'SELECT id FROM ai_conversations WHERE user_id = ? ORDER BY id DESC LIMIT 1',
+  const { rows } = await connection.query(
+    'SELECT id FROM ai_conversations WHERE user_id = $1 ORDER BY id DESC LIMIT 1',
     [userId]
   );
   if (rows.length) return rows[0].id;
 
-  const [result] = await connection.execute(
-    "INSERT INTO ai_conversations (user_id, title) VALUES (?, 'Riwayat Chat')",
+  const { rows: inserted } = await connection.query(
+    "INSERT INTO ai_conversations (user_id, title) VALUES ($1, 'Riwayat Chat') RETURNING id",
     [userId]
   );
-  return result.insertId;
+  return inserted[0].id;
 };
 
 // Jawaban placeholder berbasis data toko.
@@ -32,12 +32,12 @@ const getConversationId = async (connection, userId) => {
  
 const localReply = async (message) => {
   const range = resolveMonth();
-  const [rows] = await db.execute(
+  const { rows } = await db.query(
     `SELECT COALESCE(SUM(total_sales), 0) AS penjualan,
             COALESCE(SUM(total_profit), 0) AS keuntungan,
             COUNT(*) AS transaksi
      FROM transactions
-     WHERE created_at >= ? AND created_at < ? AND status = 'active'`,
+     WHERE created_at >= $1 AND created_at < $2 AND status = 'active'`,
     [range.start, range.end]
   );
   const stat = rows[0];
@@ -53,11 +53,11 @@ const localReply = async (message) => {
     return `Total penjualan bulan ${range.month} adalah ${rupiah(stat.penjualan)} dari ${Number(stat.transaksi)} transaksi.`;
   }
   if (/(laris|terbaik|populer)/.test(query)) {
-    const [topRows] = await db.execute(
+    const { rows: topRows } = await db.query(
       `SELECT ti.product_name_snapshot AS name, SUM(ti.quantity) AS qty
        FROM transaction_items ti
        JOIN transactions t ON t.id = ti.transaction_id
-       WHERE t.created_at >= ? AND t.created_at < ? AND t.status = 'active'
+       WHERE t.created_at >= $1 AND t.created_at < $2 AND t.status = 'active'
        GROUP BY ti.product_id, ti.product_name_snapshot
        ORDER BY qty DESC
        LIMIT 3`,
@@ -101,11 +101,11 @@ const history = async (req, res) => {
   try {
     const query = req.validatedQuery || req.query;
     const limit = Number(query.limit) || 50;
-    const [rows] = await db.execute(
+    const { rows } = await db.query(
       `SELECT m.id, m.role, m.content, m.created_at
        FROM ai_messages m
        JOIN ai_conversations c ON c.id = m.conversation_id
-       WHERE c.user_id = ? AND m.role IN ('user', 'assistant')
+       WHERE c.user_id = $1 AND m.role IN ('user', 'assistant')
        ORDER BY m.created_at DESC, m.id DESC
        LIMIT ${limit}`,
       [req.user.id]
@@ -131,34 +131,34 @@ const send = async (req, res) => {
     return fail(res, 503, 'Layanan AI sedang sibuk. Silakan coba kirim ulang pertanyaan Anda.');
   }
 
-  const connection = await db.getConnection();
+  const connection = await db.connect();
   try {
-    await connection.beginTransaction();
+    await connection.query('BEGIN');
 
     const conversationId = await getConversationId(connection, req.user.id);
 
-    await connection.execute(
-      "INSERT INTO ai_messages (conversation_id, role, content) VALUES (?, 'user', ?)",
+    await connection.query(
+      "INSERT INTO ai_messages (conversation_id, role, content) VALUES ($1, 'user', $2)",
       [conversationId, value.message]
     );
 
     const replyText = externalReply || (await localReply(value.message));
 
-    const [assistantMessage] = await connection.execute(
-      "INSERT INTO ai_messages (conversation_id, role, content) VALUES (?, 'assistant', ?)",
+    const { rows: assistantRows } = await connection.query(
+      "INSERT INTO ai_messages (conversation_id, role, content) VALUES ($1, 'assistant', $2) RETURNING id",
       [conversationId, replyText]
     );
 
-    await connection.commit();
+    await connection.query('COMMIT');
 
-    const [rows] = await connection.execute(
-      'SELECT id, role, content, created_at FROM ai_messages WHERE id = ?',
-      [assistantMessage.insertId]
+    const { rows } = await connection.query(
+      'SELECT id, role, content, created_at FROM ai_messages WHERE id = $1',
+      [assistantRows[0].id]
     );
 
     return success(res, mapMessage(rows[0]), 200);
   } catch (error) {
-    await connection.rollback();
+    await connection.query('ROLLBACK');
     console.error('[aiController.send]', error);
     return fail(res, 500, 'Gagal memproses pertanyaan. Silakan coba lagi.');
   } finally {

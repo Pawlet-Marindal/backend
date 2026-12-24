@@ -35,7 +35,7 @@ const errorHandler = (err, req, res, next) => {
     return fail(res, 413, 'Ukuran permintaan terlalu besar.');
   }
 
-  if (err.code === 'ER_DUP_ENTRY') {
+  if (err.code === '23505') {
     return fail(res, 409, 'Data sudah ada. Periksa kembali data yang dikirim.');
   }
 

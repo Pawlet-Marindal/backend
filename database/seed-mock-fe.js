@@ -64,15 +64,15 @@ const seed = async () => {
   /* ---- 1. Users ---- */
   for (const u of EMPLOYEES) {
     const passwordHash = await bcrypt.hash(u.password, 10);
-    await db.execute(
+    await db.query(
       `INSERT INTO users (name, email, password_hash, role, is_active)
-       VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE
-         name = VALUES(name),
-         password_hash = VALUES(password_hash),
-         role = VALUES(role),
-         is_active = VALUES(is_active)`,
-      [u.name, u.email, passwordHash, u.role, u.isActive === false ? 0 : 1]
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (email) DO UPDATE SET
+         name = EXCLUDED.name,
+         password_hash = EXCLUDED.password_hash,
+         role = EXCLUDED.role,
+         is_active = EXCLUDED.is_active`,
+      [u.name, u.email, passwordHash, u.role, u.isActive !== false]
     );
   }
   console.log(`Seed ${EMPLOYEES.length} user selesai.`);
@@ -84,30 +84,30 @@ const seed = async () => {
 
   for (let i = 0; i < PRODUCTS.length; i++) {
     const [nama, kategori, hargaModal, hargaJual, stok, imageUrl] = PRODUCTS[i];
-    await db.execute(
+    await db.query(
       `INSERT INTO products (sku, name, category, cost_price, selling_price, stock, image_url, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1)
-       ON DUPLICATE KEY UPDATE
-         name = VALUES(name),
-         category = VALUES(category),
-         cost_price = VALUES(cost_price),
-         selling_price = VALUES(selling_price),
-         stock = VALUES(stock),
-         image_url = VALUES(image_url)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
+       ON CONFLICT (sku) DO UPDATE SET
+         name = EXCLUDED.name,
+         category = EXCLUDED.category,
+         cost_price = EXCLUDED.cost_price,
+         selling_price = EXCLUDED.selling_price,
+         stock = EXCLUDED.stock,
+         image_url = EXCLUDED.image_url`,
       [`MOCK-${pad(i + 1)}`, nama, kategori, hargaModal, hargaJual, stok, imageUrl || '']
     );
   }
   console.log(`Seed ${PRODUCTS.length} produk selesai.`);
 
   /* Ambil id user dan produk yang baru saja dimasukkan */
-  const [users] = await db.execute("SELECT id, email, role, is_active FROM users WHERE email LIKE '%@marindal.id'");
-  const [products] = await db.execute("SELECT id, sku, name, cost_price, selling_price FROM products WHERE sku LIKE 'MOCK-%'");
+  const { rows: users } = await db.query("SELECT id, email, role, is_active FROM users WHERE email LIKE '%@marindal.id'");
+  const { rows: products } = await db.query("SELECT id, sku, name, cost_price, selling_price FROM products WHERE sku LIKE 'MOCK-%'");
 
   if (users.length === 0 || products.length === 0) {
     throw new Error('Gagal memuat user/produk setelah seed.');
   }
 
-  const staff = users.filter((u) => u.role === 'Karyawan' && u.is_active === 1);
+  const staff = users.filter((u) => u.role === 'Karyawan' && u.is_active);
   staff.push(users[0]); // pemilik juga bisa transaksi
 
   /* ---- 3. Transaksi 4 bulan (Sep–Des 2026) ---- */
@@ -182,20 +182,20 @@ const seed = async () => {
       const emp = staff[Math.floor(rand() * staff.length)];
       seq += 1;
 
-      const [res] = await db.execute(
+      const { rows: inserted } = await db.query(
         `INSERT INTO transactions
           (transaction_code, employee_id, total_cost, total_sales, total_profit, payment_method, notes, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'MOCK_FE', 'active', ?)`,
+         VALUES ($1, $2, $3, $4, $5, $6, 'MOCK_FE', 'active', $7) RETURNING id`,
         [`TRX-${seq}`, emp.id, totalModal, totalPenjualan, profit, ['Tunai','QRIS','Transfer'][Math.floor(rand() * 3)], when]
       );
 
       for (const it of items) {
-        await db.execute(
+        await db.query(
           `INSERT INTO transaction_items
             (transaction_id, product_id, product_name_snapshot, cost_price_snapshot, selling_price_snapshot,
              quantity, subtotal_cost, subtotal_sales, subtotal_profit)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [res.insertId, it.product_id, it.product_name, it.cost_price, it.selling_price, it.qty,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [inserted[0].id, it.product_id, it.product_name, it.cost_price, it.selling_price, it.qty,
            it.subtotal_cost, it.subtotal_sales, it.subtotal_profit]
         );
       }
@@ -211,9 +211,9 @@ const seed = async () => {
     { type: 'info', title: 'Rekap bulanan siap', message: 'Rekap penjualan bulan Desember 2026 sudah tersedia di menu Cetak Laporan.' },
   ];
   for (const n of notifications) {
-    await db.execute(
+    await db.query(
       `INSERT INTO notifications (user_id, type, title, message, is_read)
-       SELECT id, ?, ?, ?, 0 FROM users WHERE email = 'pemilik@marindal.id' LIMIT 1`,
+       SELECT id, $1, $2, $3, FALSE FROM users WHERE email = 'pemilik@marindal.id' LIMIT 1`,
       [n.type, n.title, n.message]
     );
   }

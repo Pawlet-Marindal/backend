@@ -38,17 +38,17 @@ const list = async (req, res) => {
     const params = [];
 
     if (search) {
-      where.push('(name LIKE ? OR email LIKE ? OR role LIKE ?)');
+      where.push(`(name ILIKE $${params.length + 1} OR email ILIKE $${params.length + 2} OR role ILIKE $${params.length + 3})`);
       const term = `%${search}%`;
       params.push(term, term, term);
     }
     if (role) {
-      where.push('role = ?');
+      where.push(`role = $${params.length + 1}`);
       params.push(role);
     }
     if (status) {
-      where.push('is_active = ?');
-      params.push(status === 'Aktif' ? 1 : 0);
+      where.push(`is_active = $${params.length + 1}`);
+      params.push(status === 'Aktif');
     }
 
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
@@ -57,7 +57,7 @@ const list = async (req, res) => {
       (query.limit !== undefined && query.limit !== '');
 
     if (!hasPagination) {
-      const [rows] = await db.execute(
+      const { rows } = await db.query(
         `SELECT id, name, email, role, avatar_url, is_active, created_at
          FROM users
          ${whereSql}
@@ -72,17 +72,18 @@ const list = async (req, res) => {
     const requestedLimit = all ? 0 : Math.max(1, parseInt(rawLimit, 10) || 10);
     const requestedPage = Math.max(1, parseInt(query.page, 10) || 1);
 
-    const [[{ total }]] = await db.execute(
+    const { rows: countRows } = await db.query(
       `SELECT COUNT(*) AS total FROM users ${whereSql}`,
       params
     );
 
+    const total = Number(countRows[0].total);
     const totalPages = Math.max(1, Math.ceil(total / (all ? Math.max(total, 1) : requestedLimit)));
     const page = all ? 1 : Math.min(requestedPage, totalPages);
     const limit = all ? Math.max(total, 1) : requestedLimit;
     const offset = (page - 1) * limit;
 
-    const [rows] = await db.execute(
+    const { rows } = await db.query(
       `SELECT id, name, email, role, avatar_url, is_active, created_at
        FROM users
        ${whereSql}
@@ -111,8 +112,8 @@ const create = async (req, res) => {
 
   try {
     const email = value.email.toLowerCase();
-    const [existing] = await db.execute(
-      'SELECT id FROM users WHERE email = ? LIMIT 1',
+    const { rows: existing } = await db.query(
+      'SELECT id FROM users WHERE email = $1 LIMIT 1',
       [email]
     );
     if (existing.length) {
@@ -120,23 +121,23 @@ const create = async (req, res) => {
     }
 
     const passwordHash = await bcrypt.hash(value.password, 10);
-    const isActive = value.status === 'Nonaktif' ? 0 : 1;
+    const isActive = value.status !== 'Nonaktif';
     const avatarUrl = value.avatar ? String(value.avatar) : null;
 
-    const [result] = await db.execute(
+    const { rows: inserted } = await db.query(
       `INSERT INTO users (name, email, password_hash, role, avatar_url, is_active)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
       [value.nama, email, passwordHash, value.role, avatarUrl, isActive]
     );
 
-    const [rows] = await db.execute(
-      'SELECT id, name, email, role, avatar_url, is_active, created_at FROM users WHERE id = ? LIMIT 1',
-      [result.insertId]
+    const { rows } = await db.query(
+      'SELECT id, name, email, role, avatar_url, is_active, created_at FROM users WHERE id = $1 LIMIT 1',
+      [inserted[0].id]
     );
 
     return success(res, mapUser(rows[0]), 201);
   } catch (error) {
-    if (error.code === 'ER_DUP_ENTRY') {
+    if (error.code === '23505') {
       return fail(res, 422, 'Email sudah digunakan.', { email: 'Email sudah digunakan.' });
     }
     console.error('[userController.create]', error);
@@ -152,8 +153,8 @@ const update = async (req, res) => {
 
   try {
     const { id } = req.validatedParams || req.params;
-    const [targetRows] = await db.execute(
-      'SELECT id, name, email, role, avatar_url, is_active, created_at FROM users WHERE id = ? LIMIT 1',
+    const { rows: targetRows } = await db.query(
+      'SELECT id, name, email, role, avatar_url, is_active, created_at FROM users WHERE id = $1 LIMIT 1',
       [id]
     );
     const target = targetRows[0];
@@ -162,53 +163,54 @@ const update = async (req, res) => {
     }
 
     const email = value.email.toLowerCase();
-    const [dupRows] = await db.execute(
-      'SELECT id FROM users WHERE email = ? AND id <> ? LIMIT 1',
+    const { rows: dupRows } = await db.query(
+      'SELECT id FROM users WHERE email = $1 AND id <> $2 LIMIT 1',
       [email, target.id]
     );
     if (dupRows.length) {
       return fail(res, 422, 'Email sudah digunakan.', { email: 'Email sudah digunakan.' });
     }
 
-    const isActive = value.status === 'Nonaktif' ? 0 : 1;
+    const isActive = value.status !== 'Nonaktif';
     const losesOwner =
       target.role === 'Pemilik' &&
       Boolean(target.is_active) &&
       (value.role !== 'Pemilik' || !isActive);
 
     if (losesOwner) {
-      const [[{ total }]] = await db.execute(
-        "SELECT COUNT(*) AS total FROM users WHERE role = 'Pemilik' AND is_active = 1"
+      const { rows: countRows } = await db.query(
+        "SELECT COUNT(*) AS total FROM users WHERE role = 'Pemilik' AND is_active = TRUE"
       );
+      const total = countRows[0].total;
       if (Number(total) <= 1) {
         return fail(res, 409, 'Tidak dapat mengubah satu-satunya Pemilik Usaha aktif.');
       }
     }
 
-    const fields = ['name = ?', 'email = ?', 'role = ?', 'is_active = ?'];
+    const fields = ['name = $1', 'email = $2', 'role = $3', 'is_active = $4'];
     const params = [value.nama, email, value.role, isActive];
 
     if (value.avatar !== undefined) {
-      fields.push('avatar_url = ?');
+      fields.push(`avatar_url = $${params.length + 1}`);
       params.push(value.avatar ? String(value.avatar) : null);
     }
 
     if (value.password) {
-      fields.push('password_hash = ?');
+      fields.push(`password_hash = $${params.length + 1}`);
       params.push(await bcrypt.hash(value.password, 10));
     }
 
     params.push(target.id);
-    await db.execute(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, params);
+    await db.query(`UPDATE users SET ${fields.join(', ')} WHERE id = $${params.length}`, params);
 
-    const [rows] = await db.execute(
-      'SELECT id, name, email, role, avatar_url, is_active, created_at FROM users WHERE id = ? LIMIT 1',
+    const { rows } = await db.query(
+      'SELECT id, name, email, role, avatar_url, is_active, created_at FROM users WHERE id = $1 LIMIT 1',
       [target.id]
     );
 
     return success(res, mapUser(rows[0]), 200);
   } catch (error) {
-    if (error.code === 'ER_DUP_ENTRY') {
+    if (error.code === '23505') {
       return fail(res, 422, 'Email sudah digunakan.', { email: 'Email sudah digunakan.' });
     }
     console.error('[userController.update]', error);
@@ -223,8 +225,8 @@ const remove = async (req, res) => {
       return fail(res, 409, 'Anda tidak dapat menghapus akun Anda sendiri.');
     }
 
-    const [targetRows] = await db.execute(
-      'SELECT id, role, is_active FROM users WHERE id = ? LIMIT 1',
+    const { rows: targetRows } = await db.query(
+      'SELECT id, role, is_active FROM users WHERE id = $1 LIMIT 1',
       [id]
     );
     const target = targetRows[0];
@@ -232,23 +234,24 @@ const remove = async (req, res) => {
       return fail(res, 404, 'Pengguna tidak ditemukan.');
     }
 
-    if (target.role === 'Pemilik' && Boolean(target.is_active)) {
-      const [[{ total }]] = await db.execute(
-        "SELECT COUNT(*) AS total FROM users WHERE role = 'Pemilik' AND is_active = 1"
+    if (target.role === 'Pemilik' && target.is_active) {
+      const { rows: countRows } = await db.query(
+        "SELECT COUNT(*) AS total FROM users WHERE role = 'Pemilik' AND is_active = TRUE"
       );
+      const total = countRows[0].total;
       if (Number(total) <= 1) {
         return fail(res, 409, 'Tidak dapat menghapus satu-satunya Pemilik Usaha aktif.');
       }
     }
 
-    const [result] = await db.execute('DELETE FROM users WHERE id = ?', [target.id]);
-    if (!result.affectedRows) {
+    const result = await db.query('DELETE FROM users WHERE id = $1', [target.id]);
+    if (!result.rowCount) {
       return fail(res, 404, 'Pengguna tidak ditemukan.');
     }
 
-    return success(res, { deleted: result.affectedRows }, 200);
+    return success(res, { deleted: result.rowCount }, 200);
   } catch (error) {
-    if (error.code === 'ER_ROW_IS_REFERENCED_2' || error.errno === 1451) {
+    if (error.code === '23503') {
       return fail(
         res,
         409,
@@ -268,27 +271,27 @@ const updateMe = async (req, res) => {
 
   try {
     const email = value.email.toLowerCase();
-    const [dupRows] = await db.execute(
-      'SELECT id FROM users WHERE email = ? AND id <> ? LIMIT 1',
+    const { rows: dupRows } = await db.query(
+      'SELECT id FROM users WHERE email = $1 AND id <> $2 LIMIT 1',
       [email, req.user.id]
     );
     if (dupRows.length) {
       return fail(res, 422, 'Email sudah digunakan.', { email: 'Email sudah digunakan.' });
     }
 
-    const fields = ['name = ?', 'email = ?'];
+    const fields = ['name = $1', 'email = $2'];
     const params = [value.nama, email];
 
     if (value.avatar !== undefined) {
-      fields.push('avatar_url = ?');
+      fields.push(`avatar_url = $${params.length + 1}`);
       params.push(value.avatar ? String(value.avatar) : null);
     }
 
     params.push(req.user.id);
-    await db.execute(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, params);
+    await db.query(`UPDATE users SET ${fields.join(', ')} WHERE id = $${params.length}`, params);
 
-    const [rows] = await db.execute(
-      'SELECT id, name, email, role, avatar_url, is_active, created_at FROM users WHERE id = ? LIMIT 1',
+    const { rows } = await db.query(
+      'SELECT id, name, email, role, avatar_url, is_active, created_at FROM users WHERE id = $1 LIMIT 1',
       [req.user.id]
     );
     if (!rows.length) {
@@ -297,7 +300,7 @@ const updateMe = async (req, res) => {
 
     return success(res, mapUser(rows[0]), 200);
   } catch (error) {
-    if (error.code === 'ER_DUP_ENTRY') {
+    if (error.code === '23505') {
       return fail(res, 422, 'Email sudah digunakan.', { email: 'Email sudah digunakan.' });
     }
     console.error('[userController.updateMe]', error);

@@ -22,8 +22,8 @@ const login = async (req, res) => {
   }
 
   try {
-    const [rows] = await db.execute(
-      'SELECT id, name, email, password_hash, role, avatar_url, is_active, created_at FROM users WHERE email = ? LIMIT 1',
+    const { rows } = await db.query(
+      'SELECT id, name, email, password_hash, role, avatar_url, is_active, created_at FROM users WHERE email = $1 LIMIT 1',
       [value.email.toLowerCase()]
     );
 
@@ -51,8 +51,8 @@ const login = async (req, res) => {
 
 const me = async (req, res) => {
   try {
-    const [rows] = await db.execute(
-      'SELECT id, name, email, role, avatar_url, is_active, created_at FROM users WHERE id = ? LIMIT 1',
+    const { rows } = await db.query(
+      'SELECT id, name, email, role, avatar_url, is_active, created_at FROM users WHERE id = $1 LIMIT 1',
       [req.user.id]
     );
 

@@ -269,7 +269,8 @@ let chatBaselineId = 0;
     });
 
     await step('Retur item parsial mengembalikan stok dan recalc total', async () => {
-      const [[before]] = await db.execute('SELECT stock FROM products WHERE id = ?', [tempProductId]);
+      const { rows: beforeRows } = await db.query('SELECT stock FROM products WHERE id = $1', [tempProductId]);
+      const before = beforeRows[0];
       const stockBefore = Number(before.stock);
 
       const ret = await request('DELETE', `/transactions/${tempTransactionCode}/items/${tempProductId}`, {
@@ -285,7 +286,8 @@ let chatBaselineId = 0;
       assert.equal(ret.data.data.transaction.keuntungan, 1000);
       assert.equal(ret.data.message, 'Item berhasil diretur.');
 
-      const [[after]] = await db.execute('SELECT stock FROM products WHERE id = ?', [tempProductId]);
+      const { rows: afterRows } = await db.query('SELECT stock FROM products WHERE id = $1', [tempProductId]);
+      const after = afterRows[0];
       assert.equal(Number(after.stock), stockBefore + 1);
 
       const detail = await request('GET', `/transactions/${tempTransactionCode}`, { token: tokenP });
@@ -295,7 +297,8 @@ let chatBaselineId = 0;
     });
 
     await step('Retur item terakhir mem-void transaksi (soft delete)', async () => {
-      const [[before]] = await db.execute('SELECT stock FROM products WHERE id = ?', [tempProductId]);
+      const { rows: beforeRows } = await db.query('SELECT stock FROM products WHERE id = $1', [tempProductId]);
+      const before = beforeRows[0];
       const stockBefore = Number(before.stock);
 
       const ret = await request('DELETE', `/transactions/${tempTransactionCode}/items/${tempProductId}`, {
@@ -307,7 +310,8 @@ let chatBaselineId = 0;
       assert.equal(ret.data.data.transaction, null);
       assert.equal(ret.data.message, 'Item terakhir diretur, transaksi dihapus.');
 
-      const [[after]] = await db.execute('SELECT stock FROM products WHERE id = ?', [tempProductId]);
+      const { rows: afterRows } = await db.query('SELECT stock FROM products WHERE id = $1', [tempProductId]);
+      const after = afterRows[0];
       assert.equal(Number(after.stock), stockBefore + 1);
 
       expectStatus(await request('GET', `/transactions/${tempTransactionCode}`, { token: tokenP }), 404);
@@ -321,7 +325,8 @@ let chatBaselineId = 0;
       expectStatus(created, 201);
       tempVoidTransactionCode = created.data.data.id;
 
-      const [[before]] = await db.execute('SELECT stock FROM products WHERE id = ?', [tempProductId]);
+      const { rows: beforeRows } = await db.query('SELECT stock FROM products WHERE id = $1', [tempProductId]);
+      const before = beforeRows[0];
       const stockBefore = Number(before.stock);
 
       const del = await request('DELETE', `/transactions/${tempVoidTransactionCode}`, {
@@ -333,7 +338,8 @@ let chatBaselineId = 0;
       assert.equal(del.data.data.voided, true);
       assert.equal(del.data.message, 'Transaksi berhasil dihapus.');
 
-      const [[after]] = await db.execute('SELECT stock FROM products WHERE id = ?', [tempProductId]);
+      const { rows: afterRows } = await db.query('SELECT stock FROM products WHERE id = $1', [tempProductId]);
+      const after = afterRows[0];
       assert.equal(Number(after.stock), stockBefore + 1);
       expectStatus(await request('GET', `/transactions/${tempVoidTransactionCode}`, { token: tokenP }), 404);
     });
@@ -382,9 +388,9 @@ let chatBaselineId = 0;
 
       // cleanup tx ini lewat void valid lalu hapus row uji
       expectStatus(await request('DELETE', `/transactions/${trx}`, { token: tokenP, body: { reason: 'cleanup' } }), 200);
-      await db.execute('DELETE FROM transaction_audits WHERE transaction_id = (SELECT id FROM transactions WHERE transaction_code = ?)', [trx]);
-      await db.execute('DELETE FROM transaction_items WHERE transaction_id = (SELECT id FROM transactions WHERE transaction_code = ?)', [trx]);
-      await db.execute('DELETE FROM transactions WHERE transaction_code = ?', [trx]);
+      await db.query('DELETE FROM transaction_audits WHERE transaction_id = (SELECT id FROM transactions WHERE transaction_code = $1)', [trx]);
+      await db.query('DELETE FROM transaction_items WHERE transaction_id = (SELECT id FROM transactions WHERE transaction_code = $1)', [trx]);
+      await db.query('DELETE FROM transactions WHERE transaction_code = $1', [trx]);
     });
 
     // --- DASHBOARD & ANALYTICS ---
@@ -407,7 +413,7 @@ let chatBaselineId = 0;
 
     // --- AI ---
     await step('Catat baseline chat untuk cleanup', async () => {
-      const [rows] = await db.execute(
+      const { rows } = await db.query(
         `SELECT COALESCE(MAX(m.id), 0) AS max_id
          FROM ai_messages m
          JOIN ai_conversations c ON c.id = m.conversation_id
@@ -554,31 +560,31 @@ let chatBaselineId = 0;
     // --- CLEANUP ---
     for (const code of [tempTransactionCode, tempVoidTransactionCode]) {
       if (!code) continue;
-      await db.execute(
-        'DELETE FROM transaction_audits WHERE transaction_id = (SELECT id FROM transactions WHERE transaction_code = ?)',
+      await db.query(
+        'DELETE FROM transaction_audits WHERE transaction_id = (SELECT id FROM transactions WHERE transaction_code = $1)',
         [code]
       );
-      await db.execute(
-        'DELETE FROM transaction_items WHERE transaction_id = (SELECT id FROM transactions WHERE transaction_code = ?)',
+      await db.query(
+        'DELETE FROM transaction_items WHERE transaction_id = (SELECT id FROM transactions WHERE transaction_code = $1)',
         [code]
       );
-      await db.execute('DELETE FROM transactions WHERE transaction_code = ?', [code]);
+      await db.query('DELETE FROM transactions WHERE transaction_code = $1', [code]);
     }
     // Bersihkan transaksi uji lain yang mungkin tertinggal (prefix TRX- dari smoke test create).
     // Tidak dilakukan agresif; test di atas sudah cleanup eksplisit.
     if (tempProductId) {
-      await db.execute('DELETE FROM products WHERE id = ?', [tempProductId]);
+      await db.query('DELETE FROM products WHERE id = $1', [tempProductId]);
     }
     if (tempUserId) {
-      await db.execute('DELETE FROM users WHERE id = ?', [tempUserId]);
+      await db.query('DELETE FROM users WHERE id = $1', [tempUserId]);
     }
     if (chatBaselineId) {
-      await db.execute(
-        'DELETE FROM ai_messages WHERE id > ? AND conversation_id IN (SELECT id FROM ai_conversations WHERE user_id = 1)',
+      await db.query(
+        'DELETE FROM ai_messages WHERE id > $1 AND conversation_id IN (SELECT id FROM ai_conversations WHERE user_id = 1)',
         [chatBaselineId]
       );
     }
-    await db.execute('UPDATE notifications SET is_read = 0, read_at = NULL WHERE user_id = 1');
+    await db.query('UPDATE notifications SET is_read = FALSE, read_at = NULL WHERE user_id = 1');
     await db.end();
   }
 

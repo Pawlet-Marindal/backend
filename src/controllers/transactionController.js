@@ -40,8 +40,8 @@ const mapTransaction = (row, items = []) => ({
 const loadItems = async (transactionIds) => {
   if (!transactionIds.length) return new Map();
 
-  const placeholders = transactionIds.map(() => '?').join(',');
-  const [rows] = await db.execute(
+  const placeholders = transactionIds.map((_, index) => `$${index + 1}`).join(',');
+  const { rows } = await db.query(
     `SELECT id, transaction_id, product_id, product_name_snapshot, cost_price_snapshot,
             selling_price_snapshot, quantity
      FROM transaction_items
@@ -61,37 +61,37 @@ const loadItems = async (transactionIds) => {
 
 // Buat nomor struk otomatis: TRX-0001, TRX-0002, ... 
 const nextTransactionCode = async (connection) => {
-  const [rows] = await connection.execute(
-    "SELECT MAX(CAST(SUBSTRING(transaction_code, 5) AS UNSIGNED)) AS max_seq FROM transactions WHERE transaction_code LIKE 'TRX-%'"
+  const { rows } = await connection.query(
+    "SELECT MAX(SUBSTRING(transaction_code FROM 5)::BIGINT) AS max_seq FROM transactions WHERE transaction_code LIKE 'TRX-%'"
   );
   return `TRX-${String(Number(rows[0]?.max_seq || 0) + 1).padStart(4, '0')}`;
 };
 
 const getActiveTransactionForUpdate = async (connection, idParam) => {
-  const [rows] = await connection.execute(
+  const { rows } = await connection.query(
     `SELECT t.id, t.transaction_code, t.employee_id, u.name AS employee_name,
             t.total_cost, t.total_sales, t.total_profit, t.created_at, t.status
      FROM transactions t
      JOIN users u ON u.id = t.employee_id
-     WHERE (t.id = ? OR t.transaction_code = ?) AND t.status = 'active'
+     WHERE (t.id::text = $1 OR t.transaction_code = $1) AND t.status = 'active'
      LIMIT 1
      FOR UPDATE`,
-    [idParam, idParam]
+    [idParam]
   );
   return rows[0] || null;
 };
 
 const insertAudit = async (connection, { transactionId, action, actorUserId, reason, details }) => {
-  await connection.execute(
+  await connection.query(
     `INSERT INTO transaction_audits (transaction_id, action, actor_user_id, reason, details)
-     VALUES (?, ?, ?, ?, ?)`,
+     VALUES ($1, $2, $3, $4, $5::jsonb)`,
     [transactionId, action, actorUserId, reason || null, JSON.stringify(details || {})]
   );
 };
 
 const restoreProductStock = async (connection, productId, qty) => {
   if (!productId) return;
-  await connection.execute('UPDATE products SET stock = stock + ? WHERE id = ?', [qty, productId]);
+  await connection.query('UPDATE products SET stock = stock + $1 WHERE id = $2', [qty, productId]);
 };
 
 // Simpan transaksi kasir.
@@ -104,10 +104,10 @@ const create = async (req, res) => {
     return fail(res, 422, 'Validasi data gagal. Periksa kembali isian formulir Anda.', error);
   }
 
-  const connection = await db.getConnection();
+  const connection = await db.connect();
 
   try {
-    await connection.beginTransaction();
+    await connection.query('BEGIN');
 
     // Gabungkan productId yang sama agar pengecekan stok tidak dobel.
     const qtyByProduct = new Map();
@@ -117,11 +117,11 @@ const create = async (req, res) => {
     });
 
     const productIds = [...qtyByProduct.keys()];
-    const placeholders = productIds.map(() => '?').join(',');
-    const [productRows] = await connection.execute(
+    const placeholders = productIds.map((_, index) => `$${index + 1}`).join(',');
+    const { rows: productRows } = await connection.query(
       `SELECT id, name, cost_price, selling_price, stock
        FROM products
-       WHERE id IN (${placeholders}) AND is_active = 1
+       WHERE id IN (${placeholders}) AND is_active = TRUE
        FOR UPDATE`,
       productIds
     );
@@ -133,7 +133,7 @@ const create = async (req, res) => {
     for (const [productId, qty] of qtyByProduct) {
       const product = productMap.get(productId);
       if (!product) {
-        await connection.rollback();
+        await connection.query('ROLLBACK');
         return fail(res, 404, 'Salah satu produk tidak ditemukan. Muat ulang halaman.');
       }
       if (qty > Number(product.stock)) {
@@ -152,7 +152,7 @@ const create = async (req, res) => {
     }
 
     if (Object.keys(stockErrors).length) {
-      await connection.rollback();
+      await connection.query('ROLLBACK');
       return fail(res, 422, Object.values(stockErrors)[0], stockErrors);
     }
 
@@ -161,20 +161,20 @@ const create = async (req, res) => {
     const keuntungan = totalPenjualan - totalModal;
     const transactionCode = await nextTransactionCode(connection);
 
-    const [result] = await connection.execute(
+    const { rows: inserted } = await connection.query(
       `INSERT INTO transactions
         (transaction_code, employee_id, total_cost, total_sales, total_profit)
-       VALUES (?, ?, ?, ?, ?)`,
+       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
       [transactionCode, req.user.id, totalModal, totalPenjualan, keuntungan]
     );
-    const transactionId = result.insertId;
+    const transactionId = inserted[0].id;
 
     for (const item of items) {
-      await connection.execute(
+      await connection.query(
         `INSERT INTO transaction_items
           (transaction_id, product_id, product_name_snapshot, cost_price_snapshot,
            selling_price_snapshot, quantity, subtotal_cost, subtotal_sales, subtotal_profit)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [
           transactionId,
           item.productId,
@@ -188,22 +188,22 @@ const create = async (req, res) => {
         ]
       );
 
-      await connection.execute(
-        'UPDATE products SET stock = stock - ? WHERE id = ?',
+      await connection.query(
+        'UPDATE products SET stock = stock - $1 WHERE id = $2',
         [item.qty, item.productId]
       );
     }
 
-    const [employeeRows] = await connection.execute(
-      'SELECT name FROM users WHERE id = ?',
+    const { rows: employeeRows } = await connection.query(
+      'SELECT name FROM users WHERE id = $1',
       [req.user.id]
     );
-    const [txRows] = await connection.execute(
-      'SELECT created_at FROM transactions WHERE id = ?',
+    const { rows: txRows } = await connection.query(
+      'SELECT created_at FROM transactions WHERE id = $1',
       [transactionId]
     );
 
-    await connection.commit();
+    await connection.query('COMMIT');
 
     return success(
       res,
@@ -220,7 +220,7 @@ const create = async (req, res) => {
       201
     );
   } catch (error) {
-    await connection.rollback();
+    await connection.query('ROLLBACK');
     console.error('[transactionController.create]', error);
     return fail(res, 500, 'Gagal menyimpan transaksi. Silakan coba lagi.');
   } finally {
@@ -245,18 +245,18 @@ const list = async (req, res) => {
 
     if (/^\d{4}-\d{2}$/.test(month)) {
       const range = wibMonthRangeUtc(month);
-      where.push('t.created_at >= ? AND t.created_at < ?');
+      where.push(`t.created_at >= $${params.length + 1} AND t.created_at < $${params.length + 2}`);
       params.push(range.start, range.end);
     }
     if (employeeId) {
-      where.push('t.employee_id = ?');
+      where.push(`t.employee_id = $${params.length + 1}`);
       params.push(employeeId);
     }
     if (search) {
       where.push(
-        `(t.transaction_code LIKE ? OR u.name LIKE ? OR EXISTS (
+        `((t.transaction_code ILIKE $${params.length + 1} OR u.name ILIKE $${params.length + 2}) OR EXISTS (
             SELECT 1 FROM transaction_items ti
-            WHERE ti.transaction_id = t.id AND ti.product_name_snapshot LIKE ?
+            WHERE ti.transaction_id = t.id AND ti.product_name_snapshot ILIKE $${params.length + 3}
           ))`
       );
       const term = `%${search}%`;
@@ -264,7 +264,7 @@ const list = async (req, res) => {
     }
 
     const whereSql = where.join(' AND ');
-    const [[{ total }]] = await db.execute(
+    const { rows: countRows } = await db.query(
       `SELECT COUNT(*) AS total
        FROM transactions t
        JOIN users u ON u.id = t.employee_id
@@ -272,12 +272,13 @@ const list = async (req, res) => {
       params
     );
 
+    const total = Number(countRows[0].total);
     const totalPages = Math.max(1, Math.ceil(total / (all ? Math.max(total, 1) : requestedLimit)));
     const page = all ? 1 : Math.min(requestedPage, totalPages);
     const limit = all ? Math.max(total, 1) : requestedLimit;
     const offset = (page - 1) * limit;
 
-    const [rows] = await db.execute(
+    const { rows } = await db.query(
       `SELECT t.id, t.transaction_code, t.employee_id, u.name AS employee_name,
               t.total_cost, t.total_sales, t.total_profit, t.created_at
        FROM transactions t
@@ -306,14 +307,14 @@ const list = async (req, res) => {
 const getById = async (req, res) => {
   try {
     const { id } = req.validatedParams || req.params;
-    const [rows] = await db.execute(
+    const { rows } = await db.query(
       `SELECT t.id, t.transaction_code, t.employee_id, u.name AS employee_name,
               t.total_cost, t.total_sales, t.total_profit, t.created_at
        FROM transactions t
        JOIN users u ON u.id = t.employee_id
-       WHERE (t.id = ? OR t.transaction_code = ?) AND t.status = 'active'
+       WHERE (t.id::text = $1 OR t.transaction_code = $1) AND t.status = 'active'
        LIMIT 1`,
-      [id, id]
+      [id]
     );
 
     if (!rows.length) {
@@ -334,21 +335,21 @@ const remove = async (req, res) => {
     return fail(res, 422, 'Data belum valid.', error);
   }
 
-  const connection = await db.getConnection();
+  const connection = await db.connect();
   try {
-    await connection.beginTransaction();
+    await connection.query('BEGIN');
 
     const { id } = req.validatedParams || req.params;
     const tx = await getActiveTransactionForUpdate(connection, id);
     if (!tx) {
-      await connection.rollback();
+      await connection.query('ROLLBACK');
       return fail(res, 404, 'Transaksi tidak ditemukan.');
     }
 
-    const [items] = await connection.execute(
+    const { rows: items } = await connection.query(
       `SELECT id, product_id, product_name_snapshot, cost_price_snapshot, selling_price_snapshot, quantity
        FROM transaction_items
-       WHERE transaction_id = ?
+       WHERE transaction_id = $1
        FOR UPDATE`,
       [tx.id]
     );
@@ -358,10 +359,10 @@ const remove = async (req, res) => {
     }
 
     const reason = value.reason ? String(value.reason).trim() : null;
-    await connection.execute(
+    await connection.query(
       `UPDATE transactions
-       SET status = 'voided', voided_at = NOW(), voided_by = ?, void_reason = ?
-       WHERE id = ?`,
+       SET status = 'voided', voided_at = NOW(), voided_by = $1, void_reason = $2
+       WHERE id = $3`,
       [req.user.id, reason, tx.id]
     );
 
@@ -379,7 +380,7 @@ const remove = async (req, res) => {
       },
     });
 
-    await connection.commit();
+    await connection.query('COMMIT');
     return success(
       res,
       { transactionId: tx.transaction_code, voided: true },
@@ -387,7 +388,7 @@ const remove = async (req, res) => {
       { message: 'Transaksi berhasil dihapus.' }
     );
   } catch (err) {
-    await connection.rollback();
+    await connection.query('ROLLBACK');
     console.error('[transactionController.remove]', err);
     return fail(res, 500, 'Terjadi kesalahan pada server. Silakan coba lagi.');
   } finally {
@@ -401,22 +402,22 @@ const returnItem = async (req, res) => {
     return fail(res, 422, 'Data belum valid.', error);
   }
 
-  const connection = await db.getConnection();
+  const connection = await db.connect();
   try {
-    await connection.beginTransaction();
+    await connection.query('BEGIN');
 
     const { id, itemId } = req.validatedParams || req.params;
     const tx = await getActiveTransactionForUpdate(connection, id);
     if (!tx) {
-      await connection.rollback();
+      await connection.query('ROLLBACK');
       return fail(res, 404, 'Transaksi tidak ditemukan.');
     }
 
-    const [itemRows] = await connection.execute(
+    const { rows: itemRows } = await connection.query(
       `SELECT id, product_id, product_name_snapshot, cost_price_snapshot, selling_price_snapshot,
               quantity, subtotal_cost, subtotal_sales, subtotal_profit
        FROM transaction_items
-       WHERE transaction_id = ? AND product_id = ?
+       WHERE transaction_id = $1 AND product_id = $2
        LIMIT 1
        FOR UPDATE`,
       [tx.id, itemId]
@@ -424,7 +425,7 @@ const returnItem = async (req, res) => {
 
     const item = itemRows[0];
     if (!item) {
-      await connection.rollback();
+      await connection.query('ROLLBACK');
       return fail(res, 404, 'Item pada transaksi tidak ditemukan.');
     }
 
@@ -432,7 +433,7 @@ const returnItem = async (req, res) => {
     const hasQty = value.quantity !== undefined && value.quantity !== null && value.quantity !== '';
     const returnQty = hasQty ? Number(value.quantity) : currentQty;
     if (!Number.isInteger(returnQty) || returnQty <= 0 || returnQty > currentQty) {
-      await connection.rollback();
+      await connection.query('ROLLBACK');
       return fail(res, 422, `Jumlah retur harus bilangan bulat 1 sampai ${currentQty}.`, {
         quantity: `Jumlah retur harus 1 sampai ${currentQty}.`,
       });
@@ -455,24 +456,24 @@ const returnItem = async (req, res) => {
     };
 
     if (returnQty === currentQty) {
-      await connection.execute('DELETE FROM transaction_items WHERE id = ?', [item.id]);
+      await connection.query('DELETE FROM transaction_items WHERE id = $1', [item.id]);
     } else {
       const remainingQty = currentQty - returnQty;
       const cost = Number(item.cost_price_snapshot);
       const sell = Number(item.selling_price_snapshot);
-      await connection.execute(
+      await connection.query(
         `UPDATE transaction_items
-         SET quantity = ?, subtotal_cost = ?, subtotal_sales = ?, subtotal_profit = ?
-         WHERE id = ?`,
+         SET quantity = $1, subtotal_cost = $2, subtotal_sales = $3, subtotal_profit = $4
+         WHERE id = $5`,
         [remainingQty, cost * remainingQty, sell * remainingQty, (sell - cost) * remainingQty, item.id]
       );
     }
 
-    const [remainingRows] = await connection.execute(
+    const { rows: remainingRows } = await connection.query(
       `SELECT id, product_id, product_name_snapshot, cost_price_snapshot, selling_price_snapshot,
               quantity, subtotal_cost, subtotal_sales, subtotal_profit
        FROM transaction_items
-       WHERE transaction_id = ?
+       WHERE transaction_id = $1
        ORDER BY id ASC`,
       [tx.id]
     );
@@ -481,10 +482,10 @@ const returnItem = async (req, res) => {
     let responseTransaction = null;
 
     if (voided) {
-      await connection.execute(
+      await connection.query(
         `UPDATE transactions
-         SET status = 'voided', voided_at = NOW(), voided_by = ?, void_reason = ?
-         WHERE id = ?`,
+         SET status = 'voided', voided_at = NOW(), voided_by = $1, void_reason = $2
+         WHERE id = $3`,
         [req.user.id, reason, tx.id]
       );
     } else {
@@ -492,10 +493,10 @@ const returnItem = async (req, res) => {
       const totalPenjualan = remainingRows.reduce((sum, row) => sum + Number(row.subtotal_sales), 0);
       const keuntungan = remainingRows.reduce((sum, row) => sum + Number(row.subtotal_profit), 0);
 
-      await connection.execute(
+      await connection.query(
         `UPDATE transactions
-         SET total_cost = ?, total_sales = ?, total_profit = ?
-         WHERE id = ?`,
+         SET total_cost = $1, total_sales = $2, total_profit = $3
+         WHERE id = $4`,
         [totalModal, totalPenjualan, keuntungan, tx.id]
       );
 
@@ -533,7 +534,7 @@ const returnItem = async (req, res) => {
       },
     });
 
-    await connection.commit();
+    await connection.query('COMMIT');
     return success(
       res,
       {
@@ -551,7 +552,7 @@ const returnItem = async (req, res) => {
       }
     );
   } catch (err) {
-    await connection.rollback();
+    await connection.query('ROLLBACK');
     console.error('[transactionController.returnItem]', err);
     return fail(res, 500, 'Terjadi kesalahan pada server. Silakan coba lagi.');
   } finally {

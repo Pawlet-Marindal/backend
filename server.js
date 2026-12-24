@@ -9,11 +9,11 @@ const PORT = process.env.PORT || 5000;
 async function startServer() {
   try {
     // Test koneksi database
-    const connection = await db.getConnection();
+    const client = await db.connect();
 
-    console.log("MySQL berhasil terhubung!");
+    console.log("PostgreSQL berhasil terhubung!");
 
-    connection.release();
+    client.release();
 
     // Jalankan Express
     app.listen(PORT, () => {

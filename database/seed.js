@@ -17,20 +17,20 @@ const seed = async () => {
   for (const user of users) {
     const passwordHash = await bcrypt.hash(user.password, 10);
 
-    await db.execute(
+    await db.query(
       `INSERT INTO users (name, email, password_hash, role, is_active)
-       VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE
-         name = VALUES(name),
-         password_hash = VALUES(password_hash),
-         role = VALUES(role),
-         is_active = VALUES(is_active)`,
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (email) DO UPDATE SET
+         name = EXCLUDED.name,
+         password_hash = EXCLUDED.password_hash,
+         role = EXCLUDED.role,
+         is_active = EXCLUDED.is_active`,
       [
         user.name,
         user.email,
         passwordHash,
         user.role,
-        user.isActive === false ? 0 : 1,
+        user.isActive !== false,
       ]
     );
   }
@@ -48,15 +48,15 @@ const seed = async () => {
   ];
 
   for (const [sku, name, category, costPrice, sellingPrice, stock] of products) {
-    await db.execute(
+    await db.query(
       `INSERT INTO products (sku, name, category, cost_price, selling_price, stock)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE
-         name = VALUES(name),
-         category = VALUES(category),
-         cost_price = VALUES(cost_price),
-         selling_price = VALUES(selling_price),
-         stock = VALUES(stock)`,
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (sku) DO UPDATE SET
+         name = EXCLUDED.name,
+         category = EXCLUDED.category,
+         cost_price = EXCLUDED.cost_price,
+         selling_price = EXCLUDED.selling_price,
+         stock = EXCLUDED.stock`,
       [sku, name, category, costPrice, sellingPrice, stock]
     );
   }
@@ -69,11 +69,11 @@ const seed = async () => {
   ];
 
   for (const [type, title, message] of notifications) {
-    await db.execute(
+    await db.query(
       `INSERT INTO notifications (user_id, type, title, message)
-       SELECT 1, ?, ?, ?
+       SELECT 1, $1, $2, $3
        WHERE NOT EXISTS (
-         SELECT 1 FROM notifications WHERE user_id = 1 AND title = ?
+         SELECT 1 FROM notifications WHERE user_id = 1 AND title = $4
        )`,
       [type, title, message, title]
     );

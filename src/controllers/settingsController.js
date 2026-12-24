@@ -19,7 +19,7 @@ const mapStore = (row) => {
 
 const getStore = async (req, res) => {
   try {
-    const [rows] = await db.execute('SELECT * FROM settings WHERE id = 1 LIMIT 1');
+    const { rows } = await db.query('SELECT * FROM settings WHERE id = 1 LIMIT 1');
     if (!rows.length) {
       return fail(res, 404, 'Pengaturan toko tidak ditemukan.');
     }
@@ -37,7 +37,7 @@ const updateStore = async (req, res) => {
   }
 
   try {
-    const [existingRows] = await db.execute('SELECT footer_struk FROM settings WHERE id = 1 LIMIT 1');
+    const { rows: existingRows } = await db.query('SELECT footer_struk FROM settings WHERE id = 1 LIMIT 1');
     const existingFooter = existingRows[0]?.footer_struk || '';
 
     let footer = '';
@@ -49,10 +49,10 @@ const updateStore = async (req, res) => {
       footer = value.footerStruk;
     }
 
-    await db.execute(
+    await db.query(
       `UPDATE settings
-       SET store_name = ?, store_address = ?, store_phone = ?, whatsapp = ?,
-           footer_struk = ?, jam_operasional = ?, updated_by = ?
+       SET store_name = $1, store_address = $2, store_phone = $3, whatsapp = $4,
+           footer_struk = $5, jam_operasional = $6, updated_by = $7
        WHERE id = 1`,
       [
         value.nama,
@@ -65,7 +65,7 @@ const updateStore = async (req, res) => {
       ]
     );
 
-    const [rows] = await db.execute('SELECT * FROM settings WHERE id = 1 LIMIT 1');
+    const { rows } = await db.query('SELECT * FROM settings WHERE id = 1 LIMIT 1');
     return success(res, mapStore(rows[0]));
   } catch (error) {
     console.error('[settingsController.updateStore]', error);
@@ -80,8 +80,8 @@ const changePassword = async (req, res) => {
   }
 
   try {
-    const [rows] = await db.execute(
-      'SELECT password_hash FROM users WHERE id = ? LIMIT 1',
+    const { rows } = await db.query(
+      'SELECT password_hash FROM users WHERE id = $1 LIMIT 1',
       [req.user.id]
     );
     const user = rows[0];
@@ -97,7 +97,7 @@ const changePassword = async (req, res) => {
     }
 
     const newHash = await bcrypt.hash(value.passwordBaru, 10);
-    await db.execute('UPDATE users SET password_hash = ? WHERE id = ?', [newHash, req.user.id]);
+    await db.query('UPDATE users SET password_hash = $1 WHERE id = $2', [newHash, req.user.id]);
 
     return success(res, { message: 'Password berhasil diubah.' });
   } catch (error) {

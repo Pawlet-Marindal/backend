@@ -41,31 +41,33 @@ const list = async (req, res) => {
     const requestedLimit = all ? 0 : Math.max(1, parseInt(rawLimit, 10) || 10);
     const requestedPage = Math.max(1, parseInt(query.page, 10) || 1);
 
-    const where = ['is_active = 1'];
+    const where = ['is_active = TRUE'];
     const params = [];
 
     if (kategori) {
-      where.push('category = ?');
+      where.push(`category = $${params.length + 1}`);
       params.push(kategori);
     }
     if (search) {
-      where.push('(name LIKE ? OR sku LIKE ? OR category LIKE ?)');
+      const n = params.length + 1;
+      where.push(`(name ILIKE $${n} OR sku ILIKE $${n + 1} OR category ILIKE $${n + 2})`);
       const term = `%${search}%`;
       params.push(term, term, term);
     }
 
     const whereSql = where.join(' AND ');
-    const [[{ total }]] = await db.execute(
+    const { rows: totalRows } = await db.query(
       `SELECT COUNT(*) AS total FROM products WHERE ${whereSql}`,
       params
     );
 
+    const total = Number(totalRows[0].total);
     const totalPages = Math.max(1, Math.ceil(total / (all ? Math.max(total, 1) : requestedLimit)));
     const page = all ? 1 : Math.min(requestedPage, totalPages);
     const limit = all ? Math.max(total, 1) : requestedLimit;
     const offset = (page - 1) * limit;
 
-    const [rows] = await db.execute(
+    const { rows } = await db.query(
       `SELECT id, sku, name, category, cost_price, selling_price, stock, image_url, created_at
        FROM products
        WHERE ${whereSql}
@@ -89,31 +91,31 @@ const list = async (req, res) => {
 // Ringkasan produk untuk kartu KPI halaman Produk. 
 const summary = async (req, res) => {
   try {
-    const [productRows] = await db.execute(
-      'SELECT COUNT(*) AS totalProduk, COALESCE(SUM(stock), 0) AS totalStok FROM products WHERE is_active = 1'
+    const { rows: productRows } = await db.query(
+      'SELECT COUNT(*) AS "totalProduk", COALESCE(SUM(stock), 0) AS "totalStok" FROM products WHERE is_active = TRUE'
     );
     const productStat = productRows[0];
 
-    const [newRows] = await db.execute(
-      'SELECT COUNT(*) AS total FROM products WHERE is_active = 1 AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)'
+    const { rows: newRows } = await db.query(
+      "SELECT COUNT(*) AS total FROM products WHERE is_active = TRUE AND created_at >= NOW() - INTERVAL '7 days'"
     );
     const newProducts = Number(newRows[0].total);
 
-    const [soldRows] = await db.execute(
+    const { rows: soldRows } = await db.query(
       `SELECT COALESCE(SUM(ti.quantity), 0) AS sold, COUNT(DISTINCT t.id) AS buyers
        FROM transaction_items ti
        JOIN transactions t ON t.id = ti.transaction_id
-       WHERE t.created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY) AND t.status = 'active'`
+       WHERE t.created_at >= NOW() - INTERVAL '7 days' AND t.status = 'active'`
     );
     const soldCurrent = Number(soldRows[0].sold);
     const buyersCurrent = Number(soldRows[0].buyers);
 
-    const [prevRows] = await db.execute(
+    const { rows: prevRows } = await db.query(
       `SELECT COALESCE(SUM(ti.quantity), 0) AS sold, COUNT(DISTINCT t.id) AS buyers
        FROM transaction_items ti
        JOIN transactions t ON t.id = ti.transaction_id
-       WHERE t.created_at >= DATE_SUB(NOW(), INTERVAL 14 DAY)
-         AND t.created_at < DATE_SUB(NOW(), INTERVAL 7 DAY)
+       WHERE t.created_at >= NOW() - INTERVAL '14 days'
+         AND t.created_at < NOW() - INTERVAL '7 days'
          AND t.status = 'active'`
     );
     const soldPrevious = Number(prevRows[0].sold);
@@ -141,8 +143,8 @@ const summary = async (req, res) => {
 // Daftar kategori unik (default kategori + kategori yang dipakai produk). 
 const categories = async (req, res) => {
   try {
-    const [rows] = await db.execute(
-      'SELECT DISTINCT category FROM products WHERE is_active = 1 ORDER BY category ASC'
+    const { rows } = await db.query(
+      'SELECT DISTINCT category FROM products WHERE is_active = TRUE ORDER BY category ASC'
     );
     const used = rows.map((row) => row.category).filter(Boolean);
     return success(res, [...new Set([...DEFAULT_CATEGORIES, ...used])]);
@@ -159,33 +161,33 @@ const create = async (req, res) => {
     return fail(res, 422, 'Validasi data gagal. Periksa kembali isian formulir Anda.', error);
   }
 
-  const connection = await db.getConnection();
+  const connection = await db.connect();
   try {
-    await connection.beginTransaction();
+    await connection.query('BEGIN');
 
-    const [seqRows] = await connection.execute(
-      "SELECT MAX(CAST(SUBSTRING(sku, 5) AS UNSIGNED)) AS max_seq FROM products WHERE sku LIKE 'PRD-%'"
+    const { rows: seqRows } = await connection.query(
+      "SELECT MAX(SUBSTRING(sku FROM 5)::INTEGER) AS max_seq FROM products WHERE sku LIKE 'PRD-%'"
     );
     const nextSeq = Number(seqRows[0]?.max_seq || 0) + 1;
     const sku = `PRD-${String(nextSeq).padStart(3, '0')}`;
 
-    const [result] = await connection.execute(
+    const { rows: inserted } = await connection.query(
       `INSERT INTO products (sku, name, category, cost_price, selling_price, stock, image_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
       [sku, value.nama, value.kategori, value.hargaModal, value.hargaJual, value.stok, value.imageUrl || '']
     );
 
-    await connection.commit();
+    await connection.query('COMMIT');
 
-    const [rows] = await connection.execute(
+    const { rows } = await connection.query(
       `SELECT id, sku, name, category, cost_price, selling_price, stock, image_url, created_at
-       FROM products WHERE id = ?`,
-      [result.insertId]
+       FROM products WHERE id = $1`,
+      [inserted[0].id]
     );
 
     return success(res, mapProduct(rows[0]), 201);
   } catch (error) {
-    await connection.rollback();
+    await connection.query('ROLLBACK');
     console.error('[productController.create]', error);
     return fail(res, 500, 'Gagal menyimpan produk. Silakan coba lagi.');
   } finally {
@@ -202,18 +204,18 @@ const update = async (req, res) => {
 
   try {
     const { id } = req.validatedParams || req.params;
-    const [existing] = await db.execute(
-      'SELECT id FROM products WHERE id = ? AND is_active = 1',
+    const { rows: existing } = await db.query(
+      'SELECT id FROM products WHERE id = $1 AND is_active = TRUE',
       [id]
     );
     if (!existing.length) {
       return fail(res, 404, 'Produk tidak ditemukan.');
     }
 
-    await db.execute(
+    await db.query(
       `UPDATE products
-       SET name = ?, category = ?, cost_price = ?, selling_price = ?, stock = ?, image_url = ?
-       WHERE id = ?`,
+       SET name = $1, category = $2, cost_price = $3, selling_price = $4, stock = $5, image_url = $6
+       WHERE id = $7`,
       [
         value.nama,
         value.kategori,
@@ -225,9 +227,9 @@ const update = async (req, res) => {
       ]
     );
 
-    const [rows] = await db.execute(
+    const { rows } = await db.query(
       `SELECT id, sku, name, category, cost_price, selling_price, stock, image_url, created_at
-       FROM products WHERE id = ?`,
+       FROM products WHERE id = $1`,
       [id]
     );
 
@@ -242,11 +244,11 @@ const update = async (req, res) => {
 const remove = async (req, res) => {
   try {
     const { id } = req.validatedParams || req.params;
-    const [result] = await db.execute('DELETE FROM products WHERE id = ?', [id]);
-    if (!result.affectedRows) {
+    const result = await db.query('DELETE FROM products WHERE id = $1', [id]);
+    if (!result.rowCount) {
       return fail(res, 404, 'Produk tidak ditemukan.');
     }
-    return success(res, { deleted: result.affectedRows }, 200);
+    return success(res, { deleted: result.rowCount }, 200);
   } catch (error) {
     console.error('[productController.remove]', error);
     return fail(res, 500, 'Gagal menghapus produk. Silakan coba lagi.');
@@ -267,12 +269,12 @@ const bulkRemove = async (req, res) => {
   const cleanIds = [...new Set(payload.ids.map((item) => String(item).trim()))];
 
   try {
-    const placeholders = cleanIds.map(() => '?').join(',');
-    const [result] = await db.execute(
+    const placeholders = cleanIds.map((_, index) => `$${index + 1}`).join(',');
+    const result = await db.query(
       `DELETE FROM products WHERE id IN (${placeholders})`,
       cleanIds
     );
-    return success(res, { deleted: result.affectedRows }, 200);
+    return success(res, { deleted: result.rowCount }, 200);
   } catch (error) {
     console.error('[productController.bulkRemove]', error);
     return fail(res, 500, 'Gagal menghapus produk. Silakan coba lagi.');

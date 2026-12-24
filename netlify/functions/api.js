@@ -50,7 +50,7 @@ const serverlessHandler = serverless(app, {
 });
 
 module.exports.handler = async (event, context) => {
-  // Jangan biarkan pool MySQL membuat Lambda menunggu koneksi idle.
+  // Jangan biarkan pool PostgreSQL membuat Lambda menunggu koneksi idle.
   if (context && typeof context === "object") {
     context.callbackWaitsForEmptyEventLoop = false;
   }

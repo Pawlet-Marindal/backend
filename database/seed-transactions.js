@@ -13,16 +13,18 @@ const rnd = (n) => Math.floor(Math.random() * n);
 const fmt = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
 
 (async () => {
-  const [[{ n }]] = await db.execute("SELECT COUNT(*) AS n FROM transactions WHERE notes = 'SINTETIS'");
-  if (n) { console.log('Data sintetis sudah ada, dibatalkan.'); return db.end(); }
+  const { rows: countRows } = await db.query("SELECT COUNT(*) AS n FROM transactions WHERE notes = 'SINTETIS'");
+  const n = countRows[0].n;
+  if (Number(n) > 0) { console.log('Data sintetis sudah ada, dibatalkan.'); return db.end(); }
 
-  const [products] = await db.execute('SELECT id, name, cost_price, selling_price FROM products WHERE is_active = 1');
-  const [users] = await db.execute('SELECT id FROM users WHERE is_active = 1');
+  const { rows: products } = await db.query('SELECT id, name, cost_price, selling_price FROM products WHERE is_active = TRUE');
+  const { rows: users } = await db.query('SELECT id FROM users WHERE is_active = TRUE');
   if (!products.length || !users.length) { console.log('Jalankan "npm run seed" dulu.'); return db.end(); }
 
-  const [[{ m }]] = await db.execute(
-    "SELECT COALESCE(MAX(CAST(SUBSTRING(transaction_code, 5) AS UNSIGNED)), 0) AS m FROM transactions WHERE transaction_code LIKE 'TRX-%'"
+  const { rows: maxRows } = await db.query(
+    "SELECT COALESCE(MAX(SUBSTRING(transaction_code FROM 5)::BIGINT), 0) AS m FROM transactions WHERE transaction_code LIKE 'TRX-%'"
   );
+  const m = Number(maxRows[0].m);
 
   for (let i = 1; i <= TOTAL; i++) {
     const created = fmt(new Date(Date.now() - rnd(DAYS * 86400000)));
@@ -34,21 +36,21 @@ const fmt = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
     const sum = (idx) => items.reduce((a, it) => a + it[idx], 0);
     const voided = Math.random() < 0.05;
 
-    const [res] = await db.execute(
+    const { rows: inserted } = await db.query(
       `INSERT INTO transactions
         (transaction_code, employee_id, total_cost, total_sales, total_profit, payment_method, notes, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'SINTETIS', ?, ?)`,
+       VALUES ($1, $2, $3, $4, $5, $6, 'SINTETIS', $7, $8) RETURNING id`,
       [`TRX-${String(m + i).padStart(4, '0')}`, users[rnd(users.length)].id,
        sum(5), sum(6), sum(7), PAYMENTS[rnd(PAYMENTS.length)], voided ? 'voided' : 'active', created]
     );
 
     for (const it of items) {
-      await db.execute(
+      await db.query(
         `INSERT INTO transaction_items
           (transaction_id, product_id, product_name_snapshot, cost_price_snapshot, selling_price_snapshot,
            quantity, subtotal_cost, subtotal_sales, subtotal_profit)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [res.insertId, ...it]
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [inserted[0].id, ...it]
       );
     }
   }

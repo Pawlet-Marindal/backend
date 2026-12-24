@@ -15,10 +15,10 @@ const list = async (req, res) => {
   try {
     const query = req.validatedQuery || req.query;
     const limit = Number(query.limit) || 50;
-    const [rows] = await db.execute(
+    const { rows } = await db.query(
       `SELECT id, type, title, message, is_read, created_at
        FROM notifications
-       WHERE user_id = ?
+       WHERE user_id = $1
        ORDER BY created_at DESC, id DESC
        LIMIT ${limit}`,
       [req.user.id]
@@ -33,8 +33,8 @@ const list = async (req, res) => {
 
 const markAllRead = async (req, res) => {
   try {
-    await db.execute(
-      'UPDATE notifications SET is_read = 1, read_at = NOW() WHERE user_id = ? AND is_read = 0',
+    await db.query(
+      'UPDATE notifications SET is_read = TRUE, read_at = NOW() WHERE user_id = $1 AND is_read = FALSE',
       [req.user.id]
     );
     return success(res, { updated: true });
@@ -47,12 +47,12 @@ const markAllRead = async (req, res) => {
 const markRead = async (req, res) => {
   try {
     const { id } = req.validatedParams || req.params;
-    const [result] = await db.execute(
-      'UPDATE notifications SET is_read = 1, read_at = NOW() WHERE id = ? AND user_id = ?',
+    const result = await db.query(
+      'UPDATE notifications SET is_read = TRUE, read_at = NOW() WHERE id = $1 AND user_id = $2',
       [id, req.user.id]
     );
 
-    if (!result.affectedRows) {
+    if (!result.rowCount) {
       return fail(res, 404, 'Notifikasi tidak ditemukan.');
     }
 

@@ -2,7 +2,7 @@ const db = require('../config/database');
 const { success, fail } = require('../utils/response');
 const { resolveMonth } = require('../utils/period');
 
-// DAYOFWEEK MySQL: 1 = Minggu ... 7 = Sabtu
+// PostgreSQL DOW: 0 = Minggu ... 6 = Sabtu
 const DAY_NAMES = ['', 'Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
 const rupiah = (value) => `Rp ${Math.round(Number(value) || 0).toLocaleString('id-ID')}`;
@@ -102,19 +102,19 @@ const buildInsightsInternal = (range) => {
   };
 
   return db
-    .execute(
+    .query(
       `SELECT ti.product_name_snapshot AS name,
               SUM(ti.quantity) AS qty,
               SUM(ti.subtotal_sales) AS penjualan
        FROM transaction_items ti
        JOIN transactions t ON t.id = ti.transaction_id
-       WHERE t.created_at >= ? AND t.created_at < ? AND t.status = 'active'
+       WHERE t.created_at >= $1 AND t.created_at < $2 AND t.status = 'active'
        GROUP BY ti.product_id, ti.product_name_snapshot
        ORDER BY qty DESC, penjualan DESC
        LIMIT 1`,
       [range.start, range.end]
     )
-    .then(([topRows]) => {
+    .then(({ rows: topRows }) => {
       const top = topRows[0];
       result.push(
         top
@@ -129,17 +129,17 @@ const buildInsightsInternal = (range) => {
             }
           : emptyProduk
       );
-      return db.execute(
-        `SELECT DAYOFWEEK(created_at) AS day_index, COUNT(*) AS transaksi
+      return db.query(
+        `SELECT EXTRACT(DOW FROM created_at) + 1 AS day_index, COUNT(*) AS transaksi
          FROM transactions
-         WHERE created_at >= ? AND created_at < ? AND status = 'active'
-         GROUP BY DAYOFWEEK(created_at)
+         WHERE created_at >= $1 AND created_at < $2 AND status = 'active'
+         GROUP BY EXTRACT(DOW FROM created_at) + 1
          ORDER BY transaksi DESC, day_index ASC
          LIMIT 1`,
         [range.start, range.end]
       );
     })
-    .then(([dayRows]) => {
+    .then(({ rows: dayRows }) => {
       const busiest = dayRows[0];
       result.push(
         busiest
@@ -154,15 +154,15 @@ const buildInsightsInternal = (range) => {
             }
           : emptyWaktu
       );
-      return db.execute(
+      return db.query(
         `SELECT name, ((selling_price - cost_price) / selling_price) AS margin
          FROM products
-         WHERE is_active = 1 AND selling_price > 0
+         WHERE is_active = TRUE AND selling_price > 0
          ORDER BY margin ASC
          LIMIT 1`
       );
     })
-    .then(([marginRows]) => {
+    .then(({ rows: marginRows }) => {
       const lowMargin = marginRows[0];
       result.push(
         lowMargin
@@ -187,7 +187,7 @@ const insights = async (req, res) => {
     const range = resolveMonth(query.month);
 
     // Ambil data transaksi bulan ini untuk dikirim ke DS API
-    const [rows] = await db.execute(
+    const { rows } = await db.query(
       `SELECT
          ti.transaction_id AS transactionId,
          t.created_at AS tanggal,
@@ -201,8 +201,8 @@ const insights = async (req, res) => {
        JOIN transactions t ON t.id = ti.transaction_id
        LEFT JOIN products p ON p.id = ti.product_id
        WHERE t.status = 'active'
-         AND t.created_at >= ?
-         AND t.created_at < DATE_ADD(?, INTERVAL 1 MONTH)`,
+         AND t.created_at >= $1
+         AND t.created_at < ($1::timestamp + INTERVAL '1 month')`,
       [range.start, range.start]
     );
 
@@ -274,7 +274,7 @@ const insights = async (req, res) => {
 
 /**
  * Prediksi penjualan 7 hari ke depan via Data Science API (Vercel).
- * Backend ambil data transaksi dari MySQL, kirim ke DS API, balas ke FE.
+ * Backend ambil data transaksi dari PostgreSQL, kirim ke DS API, balas ke FE.
  * FE tidak pernah menyentuh DS API langsung.
  */
 const prediksi = async (req, res) => {
@@ -282,7 +282,7 @@ const prediksi = async (req, res) => {
     const query = req.validatedQuery || req.query;
     const range = resolveMonth(query.month);
 
-    const [rows] = await db.execute(
+    const { rows } = await db.query(
       `SELECT
          ti.transaction_id,
          t.created_at AS tanggal,
@@ -296,8 +296,8 @@ const prediksi = async (req, res) => {
        JOIN transactions t ON t.id = ti.transaction_id
        LEFT JOIN products p ON p.id = ti.product_id
        WHERE t.status = 'active'
-         AND t.created_at >= ?
-         AND t.created_at < DATE_ADD(?, INTERVAL 1 MONTH)`,
+         AND t.created_at >= $1
+         AND t.created_at < ($1::timestamp + INTERVAL '1 month')`,
       [range.start, range.start]
     );
 

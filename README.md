@@ -1,6 +1,6 @@
 # Pawlet Backend — API Marindal Petshop POS
 
-Back-End REST API untuk aplikasi Pawlet (Marindal Petshop POS). Dibangun dengan **Express + MySQL + JWT + Joi**.
+Back-End REST API untuk aplikasi Pawlet (Marindal Petshop POS). Dibangun dengan **Express + PostgreSQL + JWT + Joi**.
 
 ---
 
@@ -9,7 +9,7 @@ Back-End REST API untuk aplikasi Pawlet (Marindal Petshop POS). Dibangun dengan 
 | Kebutuhan | Library |
 |-----------|---------|
 | Server HTTP | Express 5 |
-| Database | MySQL / MariaDB (`mysql2/promise`) |
+| Database | PostgreSQL (`pg`) |
 | Autentikasi | JSON Web Token (`jsonwebtoken`) |
 | Hash password | `bcryptjs` |
 | Validasi input | Joi |
@@ -28,7 +28,7 @@ pawlet-be/
 │   ├── migrations/                 # perubahan schema untuk DB yang sudah ada
 │   └── seed.js                     # data awal untuk development
 ├── src/
-│   ├── config/database.js          # koneksi MySQL pool
+│   ├── config/database.js          # koneksi PostgreSQL pool
 │   ├── controllers/                # logika tiap endpoint
 │   ├── middleware/
 │   │   ├── auth.js                 # verifikasi JWT
@@ -51,7 +51,7 @@ pawlet-be/
 
 ### Prasyarat
 - Node.js dan npm sudah terpasang
-- MySQL/MariaDB sudah berjalan
+- PostgreSQL sudah berjalan
 - Akses database 
 
 ### Langkah
